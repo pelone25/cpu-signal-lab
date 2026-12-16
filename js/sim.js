@@ -162,6 +162,13 @@
     // ---------- helpers visivi ----------
     pk(path, t0, t1, kind, label, k) {
       if (k) { this.stats.hops++; if (k > 1) this.stats.multiHops++; }
+      if (this.use) {                                   // tempo reale: quanto è occupato ogni filo
+        const d = Math.max(0.5, t1 - t0);
+        for (const n0 of path) {
+          const n = n0[0] === '-' ? n0.slice(1) : n0, u = this.use[n] || (this.use[n] = { c: 0, kind });
+          u.c += d; u.kind = kind;
+        }
+      }
       if (!this.visual) return;
       this.packets.push({ id: ++this.pkId, path, t0, t1: Math.max(t1, t0 + 0.5), kind, label: label || '', k: k || 1 });
     }

@@ -29,6 +29,11 @@ FSB 133 MHz, RAM SDRAM PC133, scheda video AGP.
 - 6 carichi di lavoro: IDLE, carico elevato, elaborazione immagini, simulazione numerica, gaming, benchmark
 - frequenza 0.1–10 GHz (con indicatore di realismo: oltre ~1.1 GHz questo chip non esisteva)
 - rallentatore espresso in tempo fisico: "1 secondo reale = X ns (o ps) di CPU"
+- pulsante **Tempo reale**: 1 secondo qui = 1 secondo di CPU. A quel ritmo un segnale attraversa il chip in
+  un paio di nanosecondi, quindi non si vede muovere: i fili si accendono in proporzione a quanto sono occupati
+  e l'albero del clock resta sempre acceso. Il browser non calcola un miliardo di cicli al secondo: ogni
+  fotogramma simula per intero un campione di cicli consecutivi (1 su qualche migliaio) e lo usa come immagine
+  di quel fotogramma. Le medie sono esatte, i totali nel tempo reale sono stime dichiarate come tali.
 
 ### Fisica rispettata
 - La **velocità di propagazione dei segnali è fissa** (~80 ps/mm, filo globale con ripetitori a 180 nm)

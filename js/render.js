@@ -119,8 +119,8 @@
       this.drawWires(ctx);
       for (const b of L.blocks) this.drawBlock(ctx, b, sim, T);
       this.drawOverlays(ctx, sim, T);
-      this.drawPackets(ctx, sim, T, cps);
-      this.drawClock(ctx, sim, T, cps);
+      if (this.ui.rt) { this.drawUtil(ctx); this.drawClockRT(ctx, sim); }
+      else { this.drawPackets(ctx, sim, T, cps); this.drawClock(ctx, sim, T, cps); }
       this.drawScope(ctx, sim, T);
       if (this.hover) this.drawTooltip(ctx, this.hover);
     }
@@ -515,6 +515,37 @@
       }
       ctx.restore();
       this.ui.late = late;
+    }
+
+    // Tempo reale: i segnali sono troppo veloci per vederli muovere (un fronte attraversa il die in
+    // ~1-2 ns, cioè 60 volte in un fotogramma). Si vede quanto è occupato ogni filo, in media.
+    drawUtil(ctx) {
+      const util = this.ui.util || {};
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (const n in util) {
+        const u = util[n];
+        if (u.v < 0.01) continue;
+        let path;
+        try { path = this.getPath([n]); } catch (e) { continue; }
+        if (!path || !path.len) continue;
+        const col = KIND[u.kind] || '#fff', a = Math.min(1, u.v);
+        this.strokeSub(ctx, path, 0, 1, hexA(col, 0.12 + 0.3 * a), 7);
+        this.strokeSub(ctx, path, 0, 1, hexA(col, 0.25 + 0.7 * a), 2 + 2 * a);
+      }
+      ctx.restore();
+      this.ui.late = 0;
+    }
+    // a 1 GHz i fronti partono ogni nanosecondo: in tempo reale l'albero del clock è sempre acceso
+    drawClockRT(ctx, sim) {
+      if (sim.halted) return;
+      const p = this.by[this.L.clockId || 'PLL'], d = this.L.die, cx = p.x + p.w / 2, cy = p.y + p.h / 2;
+      ctx.save();
+      ctx.beginPath(); ctx.rect(d.x, d.y, d.w, d.h); ctx.clip();
+      const g = ctx.createRadialGradient(cx, cy, 10, cx, cy, 1100);
+      g.addColorStop(0, 'rgba(255,190,11,0.10)'); g.addColorStop(1, 'rgba(255,190,11,0)');
+      ctx.fillStyle = g; ctx.fillRect(d.x, d.y, d.w, d.h);
+      ctx.restore();
     }
 
     strokeSub(ctx, path, u0, u1, style, w) {

@@ -13,7 +13,7 @@
   ];
 
   const $ = (id) => document.getElementById(id);
-  const state = { cpuId: 'p6_1999', wl: 'gaming', fi: 5, si: 4, playing: true, acc: 0, stepAnim: false, view: 'die' };
+  const state = { cpuId: 'p6_1999', wl: 'gaming', fi: 5, si: 4, playing: true, acc: 0, stepAnim: false, view: 'die', rt: false };
 
   let sim, R, D;
   const cv = $('cv');
@@ -33,6 +33,7 @@
     } else { R.setLayout(CPU_LAYOUTS[state.cpuId]); D.setFloorplan(DIE_FLOORPLANS[state.cpuId]); }
     R.glow = {}; D.glow = {};
     state.acc = 0;
+    applyRT();
     $('cpuDesc').textContent = `${cpu.longName} · ${cpu.transistorsM} M transistor · ${cpu.era}`;
     if (R) { R.selected = null; D.selected = null; }
     refreshWl();
@@ -79,6 +80,7 @@
     $('play').onclick = togglePlay;
     $('step').onclick = stepOne;
     $('reset').onclick = () => { build(); };
+    $('rt').onclick = () => { state.rt = !state.rt; if (state.rt && !state.playing) togglePlay(); applyRT(); };
     document.addEventListener('keydown', (e) => {
       if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
       if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
@@ -170,7 +172,56 @@
     $('play').textContent = state.playing ? '⏸ Pausa' : '▶ Avvia';
   }
 
+  // ---------- tempo reale ----------
+  // 1 secondo dell'orologio = 1 secondo di CPU. Nessun browser calcola un miliardo di cicli al secondo
+  // con questo dettaglio: ogni fotogramma simula per intero un CAMPIONE di cicli consecutivi e lo usa
+  // come immagine dei ~16 ms reali del fotogramma. Le grandezze medie (occupazione dei fili, IPC,
+  // hit rate, potenza) sono quelle vere; i totali nel tempo reale sono stime dichiarate come tali.
+  const rt = { wall: 0, cyc: 0, util: {}, rate: 0 };
+  function applyRT() {
+    if (!sim) return;
+    sim.visual = !state.rt;
+    sim.use = state.rt ? {} : null;
+    sim.packets = []; sim.spans = []; if (sim.flashes) sim.flashes = [];
+    rt.wall = 0; rt.cyc = 0; rt.util = {}; rt.rate = 0;
+    R.ui.rt = D.ui.rt = state.rt; R.ui.util = D.ui.util = rt.util;
+    $('rt').classList.toggle('on', state.rt);
+    $('rt').textContent = state.rt ? '⚡ Tempo reale attivo · torna al rallentatore' : '⚡ Tempo reale';
+    $('sRange').disabled = state.rt;
+    $('rtInfo').textContent = state.rt ? '' : 'Al ritmo vero il segnale attraversa il chip in un paio di nanosecondi: non si vede muovere, si vede quanto lavora ogni filo.';
+    state.acc = 0;
+  }
+  function rtFrame(dt) {
+    const t0 = performance.now(), acc = {};
+    let n = 0;
+    while (performance.now() - t0 < 14 && n < 2e5) {
+      for (let i = 0; i < 100; i++) { sim.step(); for (const k in sim.act) acc[k] = (acc[k] || 0) + sim.act[k]; }
+      n += 100;
+    }
+    for (const k in acc) acc[k] /= n;
+    R.absorb(acc); D.absorb(acc);
+    // occupazione media di ogni filo nel campione, smussata fra i fotogrammi
+    const use = sim.use;
+    for (const k in rt.util) if (!use[k]) rt.util[k].v *= 0.85;
+    for (const k in use) {
+      const v = Math.min(1, use[k].c / n), o = rt.util[k] || (rt.util[k] = { v: 0, kind: use[k].kind });
+      o.v = o.v * 0.7 + v * 0.3; o.kind = use[k].kind;
+    }
+    sim.use = {};
+    rt.wall += dt; rt.cyc += n;
+    rt.rate = rt.rate ? rt.rate * 0.9 + 0.1 * n / Math.max(dt, 1e-3) : n / Math.max(dt, 1e-3);
+  }
+  function rtText() {
+    const f = sim.freq, real = f * 1e9, s = sim.stats, ipc = s.cycles ? s.retired / s.cycles : 0;
+    const ratio = real / Math.max(1, rt.rate);
+    const big = (x) => x >= 1e9 ? (x / 1e9).toFixed(2) + ' miliardi' : x >= 1e6 ? (x / 1e6).toFixed(1) + ' milioni' : Math.round(x).toLocaleString('it-IT');
+    return `1 s qui = 1 s di CPU = ${big(real)} di cicli. Il browser ne calcola per intero ~${big(rt.rate)} al secondo, ` +
+      `quindi ogni fotogramma è un campione di cicli consecutivi (1 ciclo calcolato su ~${big(ratio)} reali): le medie (occupazione dei fili, IPC, potenza) sono vere. ` +
+      `Da quando è attivo: ${rt.wall.toFixed(1)} s di CPU, ~${big(ipc * real * rt.wall)} istruzioni (stima da IPC × frequenza × tempo).`;
+  }
+
   function stepOne() {
+    if (state.rt) { state.rt = false; applyRT(); }
     if (state.playing) togglePlay();
     sim.step();
     R.absorb(sim.act); D.absorb(sim.act);
@@ -284,7 +335,9 @@
   function frame(t) {
     const dt = Math.min(0.1, (t - last) / 1000);
     last = t;
-    if (state.playing) {
+    if (state.playing && state.rt) {
+      rtFrame(dt);
+    } else if (state.playing) {
       state.acc += dt * cps();
       let n = 0;
       while (state.acc >= 1 && n < 5000) { sim.step(); R.absorb(sim.act); D.absorb(sim.act); state.acc -= 1; n++; }
@@ -298,7 +351,7 @@
     const pw = sim.power();
     R.ui.T = T; R.ui.pw = pw; D.ui.pw = pw;
     cur().draw(sim, T, state.playing ? cps() : 1);
-    if (t - lastStats > 250) { updateStats(); lastStats = t; }
+    if (t - lastStats > 250) { updateStats(); if (state.rt) $('rtInfo').textContent = rtText(); lastStats = t; }
     requestAnimationFrame(frame);
   }
 

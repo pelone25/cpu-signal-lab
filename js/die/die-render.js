@@ -284,8 +284,8 @@
       ctx.drawImage(this.cache, 0, 0);
       this.setWorld(ctx);
       this.drawActivity(ctx, sim, T);
-      this.drawSignals(ctx, sim, T);
-      if (this.layers.clk) this.drawClockPulses(ctx, sim, T);
+      if (this.ui.rt) { this.drawUtil(ctx); if (this.layers.clk) this.drawClockRT(ctx, sim); }
+      else { this.drawSignals(ctx, sim, T); if (this.layers.clk) this.drawClockPulses(ctx, sim, T); }
       ctx.setTransform(1, 0, 0, 1, 0, 0);
       this.drawLabels(ctx);
       this.drawHUD(ctx, sim, T);
@@ -742,6 +742,54 @@
       }
       ctx.restore();
       this.ui.late = late;
+    }
+
+    // Tempo reale: occupazione media di ogni bus (frazione del tempo in cui porta un segnale)
+    drawUtil(ctx) {
+      if (!this.layers.bus) return;
+      const util = this.ui.util || {}, s = this.view.s, wireMode = BUS_PITCH * s >= 2.2;
+      const KIND = global.RenderColors.KIND;
+      const [vx0, vy0, vx1, vy1] = this.worldRect();
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      for (const n in util) {
+        const u = util[n];
+        if (u.v < 0.01) continue;
+        const P = this.parts([n]);
+        if (!P.onchip) continue;
+        const col = KIND[u.kind] || '#fff', a = Math.min(1, u.v);
+        for (const part of P.list) {
+          const b = part.bus;
+          if (!b) continue;
+          const bb = b.bbox;
+          if (bb[0] > vx1 || bb[2] < vx0 || bb[1] > vy1 || bb[3] < vy0) continue;
+          ctx.strokeStyle = col;
+          if (!wireMode || b.bits === 1) {
+            ctx.globalAlpha = 0.2 + 0.7 * a; ctx.lineWidth = Math.max(b.width, 3 / s);
+            strokePoly(ctx, b.center, 0, 1);
+          } else {
+            // ogni filo porta 1 la metà delle volte: in media è acceso a metà dell'occupazione
+            ctx.lineWidth = Math.max(BUS_WIRE, 1.2 / s);
+            for (let i = 0; i < b.wires.length; i++) {
+              ctx.globalAlpha = 0.08 + 0.6 * a * (0.6 + 0.8 * hash(i, 5, 9));
+              strokePoly(ctx, b.wires[i], 0, 1);
+            }
+          }
+        }
+      }
+      ctx.restore();
+      this.ui.late = 0;
+    }
+    drawClockRT(ctx, sim) {
+      if (sim.halted) return;
+      ctx.save();
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = '#ffd34d'; ctx.globalAlpha = 0.45;
+      for (const e of this.clockEdges) {
+        ctx.lineWidth = e.w * 1.3;
+        ctx.beginPath(); ctx.moveTo(e.a[0], e.a[1]); ctx.lineTo(e.b[0], e.b[1]); ctx.stroke();
+      }
+      ctx.restore();
     }
 
     drawClockPulses(ctx, sim, T) {
