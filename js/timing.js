@@ -30,11 +30,17 @@ window.SignalTiming = {
   },
   // velocità del filo del processo di questa CPU (ns/µm)
   speed(cpu) { return (cpu && cpu.timing && cpu.timing.nsPerUm) || 0.00008; },
-  // tempo totale di uno stadio che termina sul bus `name` (ns)
+  // stadi di pipeline assegnati dal progetto a un bus (stadi "Drive" per i fili lunghi)
+  busStages(fp, name) {
+    const b = fp && fp.buses[name.replace(/^-/, '')];
+    return (b && b.stages) || 1;
+  },
+  // tempo di UNO stadio che termina sul bus `name` (ns). Se il progetto ha diviso il filo
+  // in più stadi (latch intermedi), ognuno porta una parte del volo e ha il suo registro.
   busStageNs(cpu, fp, name) {
     const t = cpu.timing, b = fp && fp.buses[name.replace(/^-/, '')];
     const logic = b && b.logic != null ? b.logic : t.busLogicFO4;
-    return (logic + t.latchFO4) * t.fo4Ns + this.wireNs(fp, name, this.speed(cpu));
+    return (logic + t.latchFO4) * t.fo4Ns + this.wireNs(fp, name, this.speed(cpu)) / this.busStages(fp, name);
   },
   // tempo di uno stadio interno di un'unità (ALU, cache...) (ns)
   unitStageNs(cpu, unit) {

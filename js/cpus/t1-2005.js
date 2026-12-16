@@ -20,6 +20,7 @@ window.CPU_MODELS = window.CPU_MODELS || {};
 window.CPU_MODELS.t1_2005 = {
   id: 't1_2005',
   engine: 'SimT1',
+  wlKey: 't1',
   name: 'UltraSPARC T1 (OpenSPARC) · 2005',
   longName: '8 core × 4 thread · SPARC V9 in ordine · crossbar · 90 nm · progetto originale pubblico (OpenSPARC T1)',
   era: '2005–2007',

@@ -80,8 +80,31 @@ Presi dall'RTL (`iop.v` e moduli) e dalla *OpenSPARC T1 Microarchitecture Specif
 - Il programma resta statistico e l'RTL non viene simulato porta per porta: il motore riproduce i tempi
   e i conflitti della specifica, ciclo per ciclo, per ognuno dei 32 thread.
 
+## Passo 3 — x86 a pipeline lunghissima, classe NetBurst (~2004)
+
+1 core x86 out-of-order, 90 nm, 125 M transistor, 112 mm², 2.8–3.8 GHz, fino a 115 W. L'idea opposta alla T1:
+stadi cortissimi (~12 FO4) per salire di frequenza.
+- **~31 stadi di pipeline**: un salto sbagliato si scopre ~31 cicli dopo il fetch (passo 1: ~12)
+- **trace cache** da 12K µop al posto della L1 istruzioni: le µop arrivano già decodificate; dopo un miss
+  il decoder x86 ricostruisce la traccia a 1 µop per ciclo
+- **ALU veloci a doppia frequenza**: 2 operazioni intere per porta per ciclo, finché mezzo ciclo basta
+  fisicamente allo stadio dell'ALU (oltre ~4 GHz non più)
+- **scheduler speculativo e replay**: le µop dipendenti da una load partono come se la load fosse un hit;
+  se è un miss arrivano all'ALU a vuoto e rigirano ogni ~7 stadi finché il dato c'è
+- **stadi Drive**: i fili troppo lunghi per un ciclo sono divisi in più stadi dal progetto (pipelined)
+- ROB 126, store buffer 32, L1D 16 KB 4 cicli, L2 1 MB con prefetcher hardware, FSB 800 MT/s verso il
+  northbridge con DDR2 dual channel e PCI Express x16
+
+Il controller RAM integrato, previsto all'inizio per questo passo, nel 2004 era su un'altra famiglia x86
+(64 bit, pipeline corta): è il passo successivo. Hyper-Threading (2 thread logici) non è simulato.
+I parametri vengono dai manuali di ottimizzazione e dalle presentazioni pubbliche dell'epoca; la planimetria
+è ricostruita dalle foto del die e le celle sono procedurali, come nel passo 1.
+
 ## Verifica
-`tests/index.html` esegue 56 controlli (33 per il P6, 23 per la T1). Per la T1: invarianti (store buffer,
+`tests/index.html` esegue 77 controlli (33 per il P6, 23 per la T1, 21 per la NetBurst). Per la NetBurst:
+profondità della pipeline (31), costo di un salto sbagliato (~29 cicli contro ~15 del passo 1), trace cache,
+replay, doppia frequenza delle ALU e suo limite fisico, stadi Drive, frequenza massima ~3.9 GHz, nessun
+segnale più veloce del filo, RAM costante in ns, effetto del prefetcher, potenza (~95 W a 3.4 GHz, ~115 W a 3.8). Per la T1: invarianti (store buffer,
 MSHR, conservazione delle istruzioni), equità fra i 32 thread, latenze della specifica, crossbar mai oltre
 un pacchetto per ciclo per destinazione, larghezze dei bus dall'RTL, frequenza massima, nessun segnale più
 veloce del filo, FPU unica come collo di bottiglia del calcolo numerico, potenza (~72 W dichiarati da Sun).
@@ -94,7 +117,7 @@ potenza plausibile, determinismo.
 ## Struttura
 ```
 index.html, css/          interfaccia
-js/sim.js, js/sim-t1.js    motori ciclo per ciclo (P6, T1)
+js/sim*.js                motori ciclo per ciclo (P6, T1, NetBurst)
 js/timing.js              tempo fisico dei segnali sui fili
 js/cpus/                  parametri di ogni CPU
 js/workloads.js           carichi di lavoro
@@ -106,7 +129,8 @@ tests/                    test nel browser
 ## Roadmap
 1. ✅ ~1999 · classe P6, 1 core, L2 on-die
 2. ✅ 2005 · UltraSPARC T1 (OpenSPARC T1): 8 core × 4 thread, crossbar, progetto originale pubblico
-3. ~2004 · x86 con pipeline lunghissima, alte frequenze, controller RAM integrato
-4. ~2006 · dual-core con L2 condivisa
-5. ~2011 · quad-core + GPU integrata, ring bus
-6. ~2023 · core ibridi P/E, chiplet
+3. ✅ ~2004 · x86 a pipeline lunghissima (classe NetBurst): 31 stadi, trace cache, ALU a doppia frequenza
+4. ~2004 · x86 a 64 bit con controller RAM integrato
+5. ~2006 · dual-core con L2 condivisa
+6. ~2011 · quad-core + GPU integrata, ring bus
+7. ~2023 · core ibridi P/E, chiplet

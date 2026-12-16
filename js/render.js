@@ -213,13 +213,22 @@
       const q = sim.fetchQ.slice(0, 6);
       q.forEach((ins, i) => chip(ctx, b.x + 7 + (i % 3) * 50, b.y + 36 + Math.floor(i / 3) * 20, 46, ins.mn, OPCOL[ins.op], ins.wp));
       if (sim.now < sim.fe.stallUntil && !sim.halted) {
-        const why = { icache: 'miss L1I: attesa', mispredict: 'redirect…', irq: 'risveglio' }[sim.fe.stallReason] || 'stallo';
+        const why = { icache: sim.tcBuild !== undefined ? 'miss TC' : 'miss L1I: attesa', mispredict: 'redirect…', irq: 'risveglio' }[sim.fe.stallReason] || 'stallo';
         ctx.fillStyle = '#ff8fa3'; ctx.font = '600 10px system-ui';
-        ctx.fillText('⏸ ' + why, b.x + 70, b.y + 15);
+        ctx.fillText('⏸ ' + why, b.x + b.w - 8 - ctx.measureText('⏸ ' + why).width, b.y + 27);
       }
     }
     c_DEC(ctx, b, sim) {
       sim.decQ.slice(0, 6).forEach((ins, i) => chip(ctx, b.x + 7 + (i % 3) * 50, b.y + 36 + Math.floor(i / 3) * 20, 46, ins.mn, OPCOL[ins.op], ins.wp));
+    }
+    // passo 3: la coda delle µop prende il posto del decoder; il decoder x86 lavora solo sui miss
+    p_uq(ctx, b, sim) { this.c_DEC(ctx, b, sim); }
+    p_xdec(ctx, b, sim) {
+      ctx.font = '600 10px system-ui';
+      if (sim.tcBuild > 0 || (sim.fe.stallReason === 'icache' && sim.now < sim.fe.stallUntil)) {
+        ctx.fillStyle = '#ffd166';
+        ctx.fillText(sim.tcBuild > 0 ? `costruisce traccia: ${sim.tcBuild} µop` : 'aspetta codice da L2', b.x + 7, b.y + 48);
+      } else { ctx.fillStyle = 'rgba(200,210,230,0.5)'; ctx.fillText('spento (trace cache hit)', b.x + 7, b.y + 48); }
     }
     c_ROB(ctx, b, sim) {
       const n = sim.cpu.robSize, cw = (b.w - 14) / n, y = b.y + 36, h = 34;
@@ -353,7 +362,7 @@
     }
     c_PLL(ctx, b, sim, T) {
       ctx.fillStyle = '#ffbe0b'; ctx.font = '600 11px system-ui';
-      ctx.fillText(`${fmtF(sim.freq)} GHz · ×${(sim.freq * 1000 / sim.cpu.fsb.mhz).toFixed(1)}`, b.x + 7, b.y + 30);
+      ctx.fillText(`${fmtF(sim.freq)} GHz · ×${(sim.freq * 1000 / (sim.cpu.fsb.clockMhz || sim.cpu.fsb.mhz)).toFixed(1)}`, b.x + 7, b.y + 30);
       ctx.strokeStyle = '#ffbe0b'; ctx.lineWidth = 1.5; ctx.beginPath();
       const x0 = b.x + 8, w = b.w - 16, y0 = b.y + 45, hh = 22, per = 4;
       for (let i = 0; i <= w; i += 1) {
@@ -365,8 +374,9 @@
     }
     c_CLKGEN(ctx, b, sim) {
       ctx.fillStyle = 'rgba(255,190,11,0.9)'; ctx.font = '10px system-ui';
-      ctx.fillText(`bus ${sim.cpu.fsb.mhz} MHz`, b.x + 7, b.y + 50);
-      ctx.fillText(`core = bus × ${(sim.freq * 1000 / sim.cpu.fsb.mhz).toFixed(2)}`, b.x + 7, b.y + 64);
+      const bclk = sim.cpu.fsb.clockMhz || sim.cpu.fsb.mhz;
+      ctx.fillText(sim.cpu.fsb.clockMhz ? `bus ${bclk} MHz × 4 = ${sim.cpu.fsb.mhz} MT/s` : `bus ${bclk} MHz`, b.x + 7, b.y + 50);
+      ctx.fillText(`core = bus × ${(sim.freq * 1000 / bclk).toFixed(2)}`, b.x + 7, b.y + 64);
     }
     c_APIC(ctx, b, sim, T) {
       const ago = sim.now - sim.lastIrqAt;
@@ -380,17 +390,17 @@
       ctx.fillStyle = 'rgba(200,210,230,0.7)'; ctx.font = '10px system-ui';
       ctx.fillText(`interrupt: ${sim.stats.irqs}`, b.x + 7, b.y + 120);
     }
-    c_TDIODE(ctx, b) {
-      const u = this.ui;
+    c_TDIODE(ctx, b, sim) {
+      const u = this.ui, tj = sim.cpu.tjMax || 85;
       if (!u.pw) return;
       const t = u.pw.T;
-      const col = t < 70 ? '#06d6a0' : t < 85 ? '#ffbe0b' : '#ff2a2a';
+      const col = t < tj - 15 ? '#06d6a0' : t < tj ? '#ffbe0b' : '#ff2a2a';
       ctx.fillStyle = col; ctx.font = '700 22px ui-monospace, Consolas, monospace';
       ctx.fillText(t > 9999 ? '>9999°C' : `${t.toFixed(0)}°C`, b.x + 8, b.y + 62);
       ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(b.x + 8, b.y + 76, b.w - 16, 8);
       ctx.fillStyle = col; ctx.fillRect(b.x + 8, b.y + 76, (b.w - 16) * Math.min(1, (t - 20) / 130), 8);
       ctx.fillStyle = 'rgba(200,210,230,0.7)'; ctx.font = '10px system-ui';
-      ctx.fillText('a regime · Tj max 85°C', b.x + 8, b.y + 100);
+      ctx.fillText(`a regime · max ${tj}°C`, b.x + 8, b.y + 100);
       if (t > 1414) { ctx.fillStyle = '#ff2a2a'; ctx.fillText('il silicio fonde a 1414°C!', b.x + 8, b.y + 115); }
     }
     c_INFO(ctx, b, sim) {
@@ -634,7 +644,8 @@
     }
 
     drawTooltip(ctx, b) {
-      const txt = (global.BLOCK_INFO || {})[b.info || b.id];
+      const BI = global.BLOCK_INFO || {}, pre = this.L.infoPrefix;
+      const txt = BI[b.info] || (pre && BI[pre + b.id]) || BI[b.id];
       if (!txt) return;
       const maxW = 300, lines = wrap(ctx, txt, maxW, '11px system-ui');
       const w = maxW + 16, h = lines.length * 15 + 30;

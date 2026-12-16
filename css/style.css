@@ -29,7 +29,7 @@ input[type=range] { width: 100%; accent-color: var(--accent); }
 .badge.warn { background: #3d2c05; color: #ffd166; }
 .badge.bad { background: #3d0a12; color: #ff8fa3; }
 .stats { display: grid; grid-template-columns: 1fr auto; gap: 2px 10px; font-size: 12.5px; margin-bottom: 6px; }
-.stats span:nth-child(even) { text-align: right; font-family: ui-monospace, Consolas, monospace; }
+.stats .v { text-align: right; font-family: ui-monospace, Consolas, monospace; }
 .stats .h { grid-column: 1 / -1; color: var(--accent); font-weight: 600; margin-top: 4px; }
 .stallbar { display: flex; height: 14px; border-radius: 4px; overflow: hidden; margin: 4px 0; background: #222; }
 .stallbar div { height: 100%; transition: width .3s; }

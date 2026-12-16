@@ -88,12 +88,14 @@
       const T = global.SignalTiming;
       this.hasTiming = !!(T && this.cpu.timing);
       // composizione di stadi in serie: latenza = 1 + Σ(k-1), occupazione = max k
-      const chain = (...ks) => ({ lat: 1 + ks.reduce((a, k) => a + k - 1, 0), occ: Math.max(...ks) });
-      this.stF = chain(this.U('L1I'), this.K('l1i_fetch'));
-      this.stF.occ = Math.max(this.stF.occ, this.K('btb_fetch'));
-      this.stD = chain(this.K('fetch_dec'), this.K('dec_rat'));
-      this.stR = chain(this.U('RAT'), this.K('rat_rs'));
-      this.stRet = chain(this.K('rob_ret'), this.U('RET'));
+      // la latenza somma i cicli di ogni stadio (anche gli stadi Drive di un filo lungo);
+      // l'occupazione è quella dello stadio più lento (un filo diviso in stadi è pipelined)
+      const lat = (...ks) => 1 + ks.reduce((a, k) => a + k - 1, 0);
+      const U = (u) => this.U(u), K = (n) => this.K(n), O = (n) => this.Ko(n);
+      this.stF = { lat: lat(U('L1I'), K('l1i_fetch')), occ: Math.max(U('L1I'), O('l1i_fetch'), O('btb_fetch')) };
+      this.stD = { lat: lat(K('fetch_dec'), K('dec_rat')), occ: Math.max(O('fetch_dec'), O('dec_rat')) };
+      this.stR = { lat: lat(U('RAT'), K('rat_rs')), occ: Math.max(U('RAT'), O('rat_rs')) };
+      this.stRet = { lat: lat(K('rob_ret'), U('RET')), occ: Math.max(O('rob_ret'), U('RET')) };
       this.kFront = Math.max(this.stF.occ, this.stD.occ, this.stR.occ);
     }
     kOf(ns) { return Math.max(1, Math.ceil(ns * this.freq - 1e-9)); }
@@ -101,8 +103,15 @@
     K(name) {
       if (!this.hasTiming) return 1;
       const n = name.replace(/^-/, '');
-      return this.kc[n] || (this.kc[n] = this.kOf(global.SignalTiming.busStageNs(this.cpu, this.fp, n)));
+      return this.kc[n] || (this.kc[n] = this.stg(n) * this.Ko(n));
     }
+    // cicli di UNO stadio del bus (= occupazione); stg = stadi di pipeline del filo
+    Ko(name) {
+      if (!this.hasTiming) return 1;
+      const n = name.replace(/^-/, ''), key = '%' + n;
+      return this.kc[key] || (this.kc[key] = this.kOf(global.SignalTiming.busStageNs(this.cpu, this.fp, n)));
+    }
+    stg(name) { return this.fp ? global.SignalTiming.busStages(this.fp, name) : 1; }
     // cicli per uno stadio interno di un'unità
     U(unit) {
       if (!this.hasTiming) return 1;
@@ -161,6 +170,7 @@
 
     // ---------- helpers visivi ----------
     pk(path, t0, t1, kind, label, k) {
+      if (k && path.length === 1) { const g = this.stg(path[0]); if (g > 1) k = Math.ceil(k / g); }   // k per stadio
       if (k) { this.stats.hops++; if (k > 1) this.stats.multiHops++; }
       if (this.use) {                                   // tempo reale: quanto è occupato ogni filo
         const d = Math.max(0.5, t1 - t0);
@@ -301,11 +311,11 @@
       this.stats.flushes++;
       this.fe.wrongPath = false;
       this.fe.halting = false;
-      const kr = this.K('ALU1_fetch');
+      const kr = this.K(this.redirectBus || 'ALU1_fetch');
       this.fe.stallUntil = now + kr + (this.cpu.redirectPenalty - 1) * this.kFront;
       this.fe.stallReason = 'mispredict';
       if (this.visual) this.flashes.push({ t: now, kind: 'flush', n });
-      this.pk(['ALU1_fetch'], now, now + kr + 1, 'flush', 'REDIRECT', kr);
+      this.pk([this.redirectBus || 'ALU1_fetch'], now, now + kr + 1, 'flush', 'REDIRECT', kr);
     }
 
     retire() {
