@@ -4,7 +4,9 @@ Visualizzazione interattiva di **cosa succede fisicamente dentro una CPU**, al r
 il die zoomabile dalla vista d'insieme fino al singolo transistor, con i segnali che
 corrono sui fili lasciando una scia, guidati da un simulatore ciclo per ciclo.
 
-Si apre `index.html` in un browser (meglio servito in locale, ad es. `python -m http.server`).
+**Demo online: https://pelone25.github.io/cpu-signal-lab/** · test: https://pelone25.github.io/cpu-signal-lab/tests/
+
+In locale si apre `index.html` in un browser (meglio servito in locale, ad es. `python -m http.server`).
 Nessuna dipendenza esterna, nessun build.
 
 ## Passo 1 — CPU classe P6 (~1999)
