@@ -21,6 +21,8 @@
     ALU0: '#fb8500', ALU1: '#fb8500', FPU: '#fb8500', SIMD: '#fb8500', LOAD: '#fb8500', STORE: '#fb8500', SB: '#06d6a0',
     APIC: '#8d99ae', BIU: '#8d99ae',
   };
+  const CAT_COLORS = { mem: '#06d6a0', front: '#3a86ff', exec: '#fb8500', ooo: '#9b5de5', io: '#8d99ae', clock: '#ffbe0b', xbar: '#ff70a6', fpu: '#f15bb5' };
+  const colOf = (b) => (b && (CATCOL[b.id] || CAT_COLORS[b.cat])) || '#888';
   const FAR = {
     sram: ['#15303e', '#2c5a70'], cam: ['#221d42', '#423a7a'], regfile: ['#221d42', '#423a7a'], rom: ['#192c19', '#386238'],
     logic: ['#1f1a2c', '#3d3256'], dp: ['#2a1f16', '#4d3a27'], strip: ['#202028', '#3a3a47'],
@@ -59,6 +61,7 @@
     // ---------------- costruzione ----------------
     setFloorplan(fp) {
       this.FP = fp;
+      this.k = fp.geoScale || 1;        // scala della geometria delle celle rispetto ai 180 nm
       this.by = {};
       fp.blocks.forEach((b, i) => { b.idx = i; this.by[b.id] = b; });
       this.buildRegions();
@@ -86,7 +89,8 @@
             for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
               const bx = x + gap + c * (bw + gap), by = y + gap + r * (bh + gap), k = ri * 100 + r * cols + c;
               const dw = Math.min(110, bw * 0.08), sh = Math.min(80, bh * 0.08);
-              let name = b.ways ? `way ${k % 8} · banco ${Math.floor(k / 8) + 1}` : (b.tag && k === 0 ? 'array tag' : `banco ${k + 1}`);
+              const nw = b.ways === true ? 8 : b.ways;
+              let name = b.ways ? `way ${k % nw} · banco ${Math.floor(k / nw) + 1}` : (b.tag && k === 0 ? 'array tag' : `banco ${k + 1}`);
               add(b, 'strip', bx, by, dw, bh - sh, 'decoder di riga');
               add(b, 'strip', bx + dw, by + bh - sh, bw - dw, sh, 'sense amp · mux colonne');
               add(b, b.kind === 'sram' ? 'sram' : 'cam', bx + dw, by, bw - dw, bh - sh, name);
@@ -109,6 +113,8 @@
           }
         });
       }
+      const k = this.k;
+      if (k !== 1) for (const r of R) r.v = Object.assign({}, r, { x: r.x / k, y: r.y / k, w: r.w / k, h: r.h / k });
       this.regions = R;
     }
 
@@ -174,7 +180,7 @@
     }
     fit() { this.view = { cx: this.FP.w / 2, cy: this.FP.h / 2, s: this.fitScale }; this.target = null; }
     flyTo(cx, cy, s) { this.target = { cx, cy, s: this.clampS(s) }; }
-    clampS(s) { return Math.max(this.fitScale * 0.7, Math.min(320 * this.dpr, s)); }
+    clampS(s) { return Math.max(this.fitScale * 0.7, Math.min(320 * this.dpr / this.k, s)); }
     sCss() { return this.view.s / this.dpr; }
     toWorld(px, py) { const v = this.view; return [(px - this.W / 2) / v.s + v.cx, (py - this.H / 2) / v.s + v.cy]; }
     toScreen(x, y) { const v = this.view; return [(x - v.cx) * v.s + this.W / 2, (y - v.cy) * v.s + this.H / 2]; }
@@ -236,7 +242,7 @@
     }
 
     zoomBy(k) { this.flyTo(this.view.cx, this.view.cy, this.view.s * k); }
-    zoomPreset(sCss) { const [wx, wy] = [this.view.cx, this.view.cy]; this.flyTo(wx, wy, sCss * this.dpr); }
+    zoomPreset(sCss) { const [wx, wy] = [this.view.cx, this.view.cy]; this.flyTo(wx, wy, sCss * this.dpr / this.k); }
 
     hitTest(px, py) {
       const [x, y] = this.toWorld(px, py);
@@ -300,28 +306,40 @@
       ctx.strokeRect(30, 30, FP.w - 60, FP.h - 60);
       this.gates = []; this.gateBlk = []; this.arrays = []; this.cellLabels = [];
       this.detailFailed = false;
-      const mode = sc < 0.6 ? 'far' : sc < 4 ? 'mid' : 'deep';
+      // la geometria delle celle è disegnata in coordinate "virtuali" (180 nm) e scalata di k
+      const k = this.k, sk = s * k, sck = sc * k, vrv = [vx0 / k, vy0 / k, vx1 / k, vy1 / k];
+      const mode = sck < 0.6 ? 'far' : sck < 4 ? 'mid' : 'deep';
       const B = mode === 'deep' ? new G.Batch() : null;
       let budget = 90000;
-      for (const r of this.regions) {
-        if (r.x > vx1 || r.x + r.w < vx0 || r.y > vy1 || r.y + r.h < vy0) continue;
-        if (mode === 'far') this.drawFar(ctx, r, s);
-        else if (mode === 'mid' || r.kind === 'vco' || r.kind === 'cap' || r.kind === 'diode') this.drawMid(ctx, r, s);
-        else if (budget <= 0) { this.drawMid(ctx, r, s); this.detailFailed = true; }
+      ctx.save();
+      ctx.scale(k, k);
+      for (const r0 of this.regions) {
+        if (r0.x > vx1 || r0.x + r0.w < vx0 || r0.y > vy1 || r0.y + r0.h < vy0) continue;
+        const r = k === 1 ? r0 : r0.v || (r0.v = Object.assign({}, r0, { x: r0.x / k, y: r0.y / k, w: r0.w / k, h: r0.h / k }));
+        if (mode === 'far') this.drawFar(ctx, r, sk);
+        else if (mode === 'mid' || r.kind === 'vco' || r.kind === 'cap' || r.kind === 'diode') this.drawMid(ctx, r, sk);
+        else if (budget <= 0) { this.drawMid(ctx, r, sk); this.detailFailed = true; }
         else {
-          const nb = this.drawDeep(B, r, [vx0, vy0, vx1, vy1], sc, budget);
-          if (nb < 0) { this.drawMid(ctx, r, s); this.detailFailed = true; budget = 0; } else budget = nb;
+          const l0 = this.cellLabels.length;
+          const nb = this.drawDeep(B, r, vrv, sck, budget);
+          for (let i = l0; i < this.cellLabels.length; i++) { this.cellLabels[i][0] *= k; this.cellLabels[i][1] *= k; }
+          if (nb < 0) { this.drawMid(ctx, r, sk); this.detailFailed = true; budget = 0; } else budget = nb;
         }
       }
       if (B) {
         ctx.fillStyle = '#0c0f15';
         B.draw(ctx, this.layers);
       }
+      ctx.restore();
       // bordi delle sezioni
       ctx.lineWidth = 1.2 / s;
       for (const b of FP.blocks) {
-        ctx.strokeStyle = hexA(CATCOL[b.id] || '#888', sc < 1 ? 0.55 : 0.25);
+        ctx.strokeStyle = hexA(colOf(b), sc < 1 ? 0.55 : 0.25);
         for (const rc of b.rects) ctx.strokeRect(rc[0], rc[1], rc[2], rc[3]);
+      }
+      if (FP.groups) {
+        ctx.lineWidth = 3 / s;
+        for (const g of FP.groups) { ctx.strokeStyle = hexA(CAT_COLORS[g.cat] || '#aaa', 0.5); ctx.strokeRect(g.rect[0] - 40, g.rect[1] - 40, g.rect[2] + 80, g.rect[3] + 80); }
       }
       this.drawPads(ctx, s, [vx0, vy0, vx1, vy1]);
       if (this.layers.pwr) this.drawPowerGrid(ctx, sc, [vx0, vy0, vx1, vy1]);
@@ -364,7 +382,7 @@
       } else if (r.kind === 'logic' || r.kind === 'dp' || r.kind === 'strip') {
         const rowStep = G.ROW_H * 2 * Math.max(1, Math.ceil(2.5 / (G.ROW_H * 2 * s)));
         const segLen = Math.max(30, 8 / s);
-        const [vx0, vy0, vx1, vy1] = this.worldRect();
+        const [vx0, vy0, vx1, vy1] = this.worldRect().map((v) => v / this.k);
         const y0 = Math.max(r.y, vy0 - rowStep), y1 = Math.min(r.y + r.h, vy1 + rowStep);
         const x0 = Math.max(r.x, vx0 - segLen), x1 = Math.min(r.x + r.w, vx1 + segLen);
         let k = 0;
@@ -607,14 +625,15 @@
       const sc = this.sCss(), cyc = Math.floor(T);
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
-      if (sc < 4) {
+      if (sc * this.k < 4) {
         for (const r of this.regions) {
           const g = this.glow[r.blk] || 0;
           if (g < 0.02) continue;
-          ctx.fillStyle = hexA(CATCOL[r.blk] || '#fff', 0.38 * Math.min(1, g));
+          ctx.fillStyle = hexA(colOf(this.by[r.blk]), 0.38 * Math.min(1, g));
           ctx.fillRect(r.x, r.y, r.w, r.h);
         }
       } else {
+        ctx.scale(this.k, this.k);
         // transistor che commutano: gate accesi nel ciclo corrente
         ctx.fillStyle = '#fff27a';
         const gt = this.gates, gb = this.gateBlk;
@@ -768,19 +787,29 @@
         ctx.globalAlpha = 1;
         return w;
       };
+      // titoli dei gruppi (core, banchi L2): solo nella vista più lontana
+      const f0 = this.fitScale / dpr, aGrp = this.FP.groups ? 1 - smooth(f0 * 1.4, f0 * 2.4, sc) : 0;
+      if (aGrp > 0.02) {
+        for (const g of this.FP.groups) {
+          const [x0, y0] = this.toScreen(g.rect[0], g.rect[1]), [x1, y1] = this.toScreen(g.rect[0] + g.rect[2], g.rect[1] + g.rect[3]);
+          const size = Math.max(11 * dpr, Math.min(20 * dpr, (x1 - x0) / (g.label.length * 0.6)));
+          pill(g.label, (x0 + x1) / 2, (y0 + y1) / 2 + size * 0.35, size, aGrp, '#fff');
+        }
+      }
       // titoli delle sezioni
-      const aBlk = 1 - smooth(0.7, 2.2, sc);
+      const aBlk = (1 - smooth(0.7, 2.2, sc * this.k)) * (this.FP.groups ? 1 - aGrp : 1);
       if (aBlk > 0.02) {
         for (const b of this.FP.blocks) {
           const rc = b.rects.reduce((m, r) => (r[2] * r[3] > m[2] * m[3] ? r : m));
           const [x0, y0] = this.toScreen(rc[0], rc[1]), [x1, y1] = this.toScreen(rc[0] + rc[2], rc[1] + rc[3]);
           const w = x1 - x0, size = Math.max(10 * dpr, Math.min(22 * dpr, w / (b.label.length * 0.62)));
           if (w < 40 * dpr || x1 < 0 || x0 > this.W || y1 < 0 || y0 > this.H) continue;
-          pill(b.label, (x0 + x1) / 2, (y0 + y1) / 2 + size * 0.35, size, aBlk, CATCOL[b.id] ? '#fff' : '#ddd');
+          if (b.group && y1 - y0 < size * 1.1) continue;
+          pill(b.label, (x0 + x1) / 2, (y0 + y1) / 2 + size * 0.35, size, aBlk, '#fff');
         }
       }
       // sottosezioni
-      const aReg = smooth(0.35, 0.8, sc) * (1 - smooth(7, 12, sc));
+      const aReg = smooth(0.35, 0.8, sc * this.k) * (1 - smooth(7, 12, sc * this.k));
       if (aReg > 0.02) {
         const size = 11 * dpr;
         for (const r of this.regions) {
@@ -793,7 +822,7 @@
         }
       }
       // nomi dei bus
-      const aBus = smooth(0.08, 0.15, sc) * (1 - smooth(2, 4, sc));
+      const aBus = smooth(f0 * 1.2, f0 * 2, sc) * (1 - smooth(2, 4, sc));
       if (aBus > 0.02 && this.layers.bus) {
         const size = 10 * dpr;
         for (const id in this.buses) {
@@ -813,11 +842,13 @@
       ctx.font = `${12 * dpr}px system-ui, Segoe UI, sans-serif`;
       // percorso nella gerarchia (al centro della vista)
       const h = this.hitTest(this.W / 2, this.H / 2);
-      const crumbs = ['Die P6'];
+      const crumbs = [this.FP.short || 'Die P6'], k = this.k, sck = sc * k;
       if (h && h.block) {
+        const grp = h.block.group && this.FP.groups.find((g) => g.id === h.block.group);
+        if (grp) crumbs.push(grp.label);
         crumbs.push(h.block.label);
-        if (h.region && sc > 0.35) crumbs.push(h.region.label);
-        if (h.region && sc >= 4) crumbs.push(this.cellAt(h.region, h.wx, h.wy));
+        if (h.region && sck > 0.35) crumbs.push(h.region.label);
+        if (h.region && sck >= 4) crumbs.push(this.cellAt(h.region.v || h.region, h.wx / k, h.wy / k));
       } else if (h && h.pad) crumbs.push(h.label);
       const [vx0, vy0, vx1, vy1] = this.worldRect();
       const fmtL = (um) => (um >= 1000 ? (um / 1000).toFixed(2) + ' mm' : um >= 1 ? um.toFixed(um < 10 ? 1 : 0) + ' µm' : (um * 1000).toFixed(0) + ' nm');
@@ -828,7 +859,7 @@
       ctx.fillStyle = '#fff'; ctx.fillText(lines[0], 20 * dpr, 28 * dpr);
       ctx.fillStyle = '#9aa6bf'; ctx.fillText(lines[1], 20 * dpr, 46 * dpr);
       // livello di dettaglio
-      const lod = sc < 0.6 ? 'vista d\'insieme' : sc < 4 ? 'struttura delle sezioni' : sc < 12 ? 'celle e transistor' : 'tutti gli strati (contatti, metal 1-3)';
+      const lod = sck < 0.6 ? 'vista d\'insieme' : sck < 4 ? 'struttura delle sezioni' : sck < 12 ? 'celle e transistor' : 'tutti gli strati (contatti, metal 1-3)';
       ctx.fillStyle = 'rgba(5,8,16,0.8)';
       const lw = ctx.measureText(lod).width + 20 * dpr;
       ctx.fillRect(10 * dpr, 58 * dpr, lw, 22 * dpr);
@@ -841,10 +872,10 @@
       ctx.fillStyle = 'rgba(5,8,16,0.8)'; ctx.fillRect(x - 8 * dpr, y - 24 * dpr, px + 90 * dpr, 34 * dpr);
       ctx.fillStyle = '#fff'; ctx.fillRect(x, y, px, 3 * dpr); ctx.fillRect(x, y - 6 * dpr, 2 * dpr, 9 * dpr); ctx.fillRect(x + px - 2 * dpr, y - 6 * dpr, 2 * dpr, 9 * dpr);
       ctx.fillText(fmtL(nice), x + px + 8 * dpr, y + 4 * dpr);
-      if (sc >= 4) { ctx.fillStyle = '#9aa6bf'; ctx.fillText('gate = 0.18 µm', x, y - 10 * dpr); }
+      if (sck >= 4) { ctx.fillStyle = '#9aa6bf'; ctx.fillText(this.FP.gateLabel || 'gate = 0.18 µm', x, y - 10 * dpr); }
       // fuori dal chip
       // fuori dal chip: colonna sotto la minimappa
-      const off = [['Northbridge', 'NB'], ['RAM', 'RAM'], ['GPU (AGP)', 'PIX'], ['Disco', 'DISK']];
+      const off = this.FP.offchip || [['Northbridge', 'NB'], ['RAM', 'RAM'], ['GPU (AGP)', 'PIX'], ['Disco', 'DISK']];
       const [mx0, my0, mw, mh] = this.minimapRect();
       let oy = my0 + mh + 8 * dpr;
       ctx.fillStyle = 'rgba(5,8,16,0.8)'; ctx.fillRect(mx0, oy, mw, 20 * dpr);

@@ -6,10 +6,10 @@
   // ns simulati per secondo reale (0.01 = 10 picosecondi al secondo: si vede il segnale correre sul filo)
   const SLOWMO = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200];
   const FUTURE = [
-    'Passo 2 · ~2004 · pipeline lunghissima, controller RAM integrato',
-    'Passo 3 · ~2006 · dual-core con L2 condivisa',
-    'Passo 4 · ~2011 · quad-core + GPU integrata, ring bus',
-    'Passo 5 · ~2023 · core ibridi P/E, chiplet',
+    'Passo 3 · ~2004 · x86 con pipeline lunghissima e controller RAM integrato',
+    'Passo 4 · ~2006 · dual-core con L2 condivisa',
+    'Passo 5 · ~2011 · quad-core + GPU integrata, ring bus',
+    'Passo 6 · ~2023 · core ibridi P/E, chiplet',
   ];
 
   const $ = (id) => document.getElementById(id);
@@ -23,7 +23,9 @@
 
   function build() {
     const cpu = CPU_MODELS[state.cpuId];
-    sim = new Sim(cpu, WORKLOADS[state.wl], { freqGHz: FREQS[state.fi], seed: (Math.random() * 1e9) | 0 });
+    SignalTiming.NS_PER_UM = SignalTiming.speed(cpu);
+    const Engine = cpu.engine ? window[cpu.engine] : Sim;
+    sim = new Engine(cpu, WORKLOADS[state.wl], { freqGHz: FREQS[state.fi], seed: (Math.random() * 1e9) | 0 });
     if (!R) {
       R = new Renderer(cv, CPU_LAYOUTS[state.cpuId]);
       D = new DieRenderer(cv, DIE_FLOORPLANS[state.cpuId]);
@@ -32,6 +34,9 @@
     R.glow = {}; D.glow = {};
     state.acc = 0;
     $('cpuDesc').textContent = `${cpu.longName} · ${cpu.transistorsM} M transistor · ${cpu.era}`;
+    if (R) { R.selected = null; D.selected = null; }
+    refreshWl();
+    if ($('fVal').textContent) refreshSpeed();
   }
 
   function setView(v) {
@@ -48,6 +53,7 @@
     const sel = $('cpuSel');
     for (const id in CPU_MODELS) sel.add(new Option(CPU_MODELS[id].name, id));
     for (const f of FUTURE) { const o = new Option(f + ' (in arrivo)', ''); o.disabled = true; sel.add(o); }
+    sel.value = state.cpuId;
     sel.onchange = () => { state.cpuId = sel.value; build(); };
 
     for (const b of $('viewBtns').children) b.onclick = () => setView(b.dataset.v);
@@ -130,7 +136,8 @@
 
   function refreshWl() {
     for (const b of $('wlBtns').children) b.classList.toggle('on', b.dataset.id === state.wl);
-    $('wlDesc').textContent = WORKLOADS[state.wl].desc;
+    const w = WORKLOADS[state.wl], t1 = sim && sim.cpu.engine === 'SimT1' && w.t1;
+    $('wlDesc').textContent = t1 ? w.t1.desc : w.desc;
   }
 
   function refreshSpeed() {
@@ -143,7 +150,7 @@
       re.className = 'badge ok';
       re.textContent = f < cpu.nominalGHz * 0.5
         ? '✓ Realistico (più lento delle versioni in commercio)'
-        : `✓ Ogni stadio sta in un ciclo. Percorso critico: ${crit.name} (${(crit.ns * 1000).toFixed(0)} ps) → max ${fmtF(fmax)} GHz; in produzione ${cpu.maxRealGHz} GHz`;
+        : `✓ Ogni stadio sta in un ciclo. Percorso critico: ${crit.name} (${(crit.ns * 1000).toFixed(0)} ps) → max ${fmtF(fmax)} GHz; il modello più veloce prodotto andava a ${cpu.maxRealGHz} GHz`;
     } else {
       re.className = f <= fmax * 1.4 ? 'badge warn' : 'badge bad';
       const eff = 1 / Math.max(...stg.map((x) => Math.ceil(x.ns * f - 1e-9) / f));
@@ -154,7 +161,7 @@
     $('sVal').textContent = k < 1 ? `1 s = ${(k * 1000).toFixed(0)} ps` : `1 s = ${k} ns`;
     const slow = 1e9 / k;
     const c = cps();
-    $('sInfo').textContent = `${c < 1 ? 'un ciclo ogni ' + (1 / c).toFixed(1) + ' s' : c.toFixed(c < 10 ? 1 : 0) + ' cicli al secondo'} · rallentato ${slow.toExponential(0).replace('e+', '×10^')} volte · i segnali viaggiano sempre a ~80 ps/mm; una porta logica (FO4) impiega ~${Math.round(cpu.timing.fo4Ns * 1000)} ps`;
+    $('sInfo').textContent = `${c < 1 ? 'un ciclo ogni ' + (1 / c).toFixed(1) + ' s' : c.toFixed(c < 10 ? 1 : 0) + ' cicli al secondo'} · rallentato ${slow.toExponential(0).replace('e+', '×10^')} volte · i segnali viaggiano sempre a ~${Math.round(SignalTiming.speed(cpu) * 1e6)} ps/mm; una porta logica (FO4) impiega ~${Math.round(cpu.timing.fo4Ns * 1000)} ps`;
   }
 
   function togglePlay() {
@@ -173,7 +180,49 @@
 
   // ---------- statistiche ----------
   const pct = (a, b) => (b ? (100 * a / b).toFixed(1) + '%' : '—');
+  function updateStatsT1() {
+    const s = sim.stats, f = sim.freq, cpu = sim.cpu, pw = R.ui.pw || sim.power();
+    const ipc = s.cycles ? s.retired / s.cycles : 0, cyc = Math.max(1, s.cycles);
+    const nAct = sim.threads.filter((t) => t.st !== 'off').length;
+    const rows = [
+      ['h', 'Prestazioni (tutto il chip)'],
+      ['Cicli simulati', s.cycles.toLocaleString('it-IT') + ` (${(s.cycles / f).toFixed(1)} ns)`],
+      ['Istruzioni per ciclo', ipc.toFixed(2) + ` / max ${cpu.cores}`],
+      ['Per core', (ipc / cpu.cores).toFixed(2) + ' / max 1'],
+      ['Velocità equivalente', (ipc * f * 1000).toFixed(0) + ' MIPS'],
+      ['Thread con lavoro', `${nAct} / ${cpu.cores * cpu.threadsPerCore}`],
+      ['Istruzioni annullate (rollback)', pct(s.rolled, s.issued)],
+      ['Trasferimenti multiciclo', pct(s.multiHops, s.hops)],
+      ['h', 'Memoria'],
+      ['Hit L1 istruzioni', pct(s.l1iAcc - s.l1iMiss, s.l1iAcc)],
+      ['Hit L1 dati (8 KB)', pct(s.l1dHit, s.l1dAcc)],
+      ['Hit L2 (3 MB condivisa)', pct(s.l2Hit, s.l2Acc)],
+      ['Miss L1D: attesa media', s.missLat[1] ? `${(s.missLat[0] / s.missLat[1]).toFixed(0)} cicli = ${(s.missLat[0] / s.missLat[1] / f).toFixed(0)} ns` : '—'],
+      ['h', 'Crossbar e FPU'],
+      ['Pacchetti PCX / CPX per ciclo', `${(s.pcxPk / cyc).toFixed(2)} / ${(s.cpxPk / cyc).toFixed(2)}`],
+      ['Attesa media in arbitraggio', s.pcxPk ? (s.pcxWait / s.pcxPk).toFixed(2) + ' cicli' : '—'],
+      ['FPU: operazioni', `${s.fpOps.toLocaleString('it-IT')} · ritorno ${s.fpLat[1] ? (s.fpLat[0] / s.fpLat[1]).toFixed(0) : '—'} cicli`],
+      ['FPU divisore occupato', pct(Math.min(cyc, s.fpuBusyBy.fpdiv), cyc)],
+      ['h', 'Energia (a regime)'], ['Tensione richiesta', pw.V.toFixed(2) + ' V'], ['Potenza', pw.P > 9999 ? '> 9999 W' : pw.P.toFixed(1) + ' W'], ['Temperatura', pw.T > 9999 ? '> 9999 °C' : pw.T.toFixed(0) + ' °C'],
+    ];
+    $('stats').innerHTML = rows.map(([a, b]) => (a === 'h' ? `<span class="h">${b}</span>` : `<span>${a}</span><span>${b}</span>`)).join('');
+    const parts = [
+      ['istruzione emessa', '#2dc653', s.slotIssue - s.rolled],
+      ['emessa ma annullata (rollback)', '#ffd166', Math.min(s.rolled, s.slotIssue)],
+      ['stadio multiciclo (clock troppo veloce)', '#ffa62b', s.slotMulti],
+      ['tutti i thread aspettano la memoria', '#ff4d6d', s.slotMem],
+      ['tutti aspettano la FPU', '#f15bb5', s.slotFpu],
+      ['salti / MUL / DIV', '#3a86ff', s.slotOther],
+      ['nessun thread con lavoro', '#7b2cbf', s.slotIdle],
+    ];
+    const tot = Math.max(1, s.slots);
+    $('stallBar').innerHTML = parts.map(([n, c, v]) => `<div title="${n}: ${pct(v, tot)}" style="width:${100 * v / tot}%;background:${c}"></div>`).join('');
+    $('stallLegend').innerHTML = parts.map(([n, c, v]) => `<span><i style="background:${c}"></i>${n} ${pct(v, tot)}</span>`).join('');
+    updateInfo();
+  }
+
   function updateStats() {
+    if (sim.cpu.engine === 'SimT1') return updateStatsT1();
     const s = sim.stats, f = sim.freq, cpu = sim.cpu;
     const ipc = s.cycles ? s.retired / s.cycles : 0;
     const ram = s.loadLat.RAM;
@@ -223,7 +272,8 @@
     if (h.id === 'PAD') { $('info').innerHTML = '<b style="color:#fff">Pad di I/O</b><br>Piazzole metalliche sul bordo del die: qui il chip è collegato al package (e da lì ai pin del socket). Accanto a ogni pad ci sono diodi di protezione ESD.'; return; }
     const b = V.by[h.id];
     if (!b) return;
-    let html = `<b style="color:#fff">${b.label}</b><br>${BLOCK_INFO[h.id] || ''}`;
+    const info = BLOCK_INFO[b.info] || (b.unit && BLOCK_INFO['T1_' + b.unit]) || BLOCK_INFO[h.id] || BLOCK_INFO[h.id.replace(/\d+$/, '')] || '';
+    let html = `<b style="color:#fff">${b.label}</b><br>${info}`;
     const reg = state.view === 'die' && V.hover && V.hover.id === h.id ? V.hover.region : null;
     if (reg) html += `<br><br><b style="color:#cfe">${reg.label}</b><br>${DieRenderer.KIND_INFO[reg.kind] || ''}`;
     $('info').innerHTML = html;

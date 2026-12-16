@@ -24,15 +24,17 @@ window.SignalTiming = {
     return l;
   },
   // volo sul filo di un bus del die (ns); 0 se il bus non è sul die
-  wireNs(fp, name) {
+  wireNs(fp, name, nsPerUm) {
     const b = fp && fp.buses[name.replace(/^-/, '')];
-    return b ? this.polyLen(b.pts) * this.NS_PER_UM : 0;
+    return b ? this.polyLen(b.pts) * (nsPerUm || this.NS_PER_UM) : 0;
   },
+  // velocità del filo del processo di questa CPU (ns/µm)
+  speed(cpu) { return (cpu && cpu.timing && cpu.timing.nsPerUm) || 0.00008; },
   // tempo totale di uno stadio che termina sul bus `name` (ns)
   busStageNs(cpu, fp, name) {
     const t = cpu.timing, b = fp && fp.buses[name.replace(/^-/, '')];
     const logic = b && b.logic != null ? b.logic : t.busLogicFO4;
-    return (logic + t.latchFO4) * t.fo4Ns + this.wireNs(fp, name);
+    return (logic + t.latchFO4) * t.fo4Ns + this.wireNs(fp, name, this.speed(cpu));
   },
   // tempo di uno stadio interno di un'unità (ALU, cache...) (ns)
   unitStageNs(cpu, unit) {
@@ -42,7 +44,7 @@ window.SignalTiming = {
   // tutti gli stadi del chip con il loro tempo, dal più lento
   stages(cpu, fp) {
     const out = [];
-    if (fp) for (const n in fp.buses) if (!fp.buses[n].offchip) out.push({ id: n, name: fp.buses[n].name, ns: this.busStageNs(cpu, fp, n), wire: this.wireNs(fp, n) });
+    if (fp) for (const n in fp.buses) if (!fp.buses[n].offchip) out.push({ id: n, name: fp.buses[n].name, ns: this.busStageNs(cpu, fp, n), wire: this.wireNs(fp, n, this.speed(cpu)) });
     for (const u in cpu.timing.unitFO4) out.push({ id: u, name: (cpu.timing.unitNames || {})[u] || 'stadio ' + u, ns: this.unitStageNs(cpu, u), wire: 0 });
     return out.sort((a, b) => b.ns - a.ns);
   },

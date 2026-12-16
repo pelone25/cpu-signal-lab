@@ -9,6 +9,8 @@
  *  - agpFrac: frazione degli store diretti alla scheda video (write-combining)
  *  - dmaPerUs: trasferimenti DMA disco→RAM per microsecondo (compresso per la visualizzazione)
  *  - haltNs: durata di ogni HLT (nella realtà ~1 ms; qui compresso a centinaia di ns)
+ *  - t1: come gira lo stesso programma su una CPU multithread (UltraSPARC T1, passo 2):
+ *        threads = quanti dei 32 thread hardware hanno lavoro; desc = spiegazione specifica
  */
 window.WORKLOADS = {
   idle: {
@@ -18,6 +20,8 @@ window.WORKLOADS = {
     fpSplit: [0.5, 0.45, 0.05],
     l1iMiss: 0.04, l1dMiss: 0.10, l2Miss: 0.30, mispredict: 0.10,
     depProb: 0.5, depDist: 4, agpFrac: 0, dmaPerUs: 0.05, haltNs: 400,
+
+    t1: { threads: 32, haltNs: 2500, desc: 'Sistema inattivo: i 32 thread eseguono il loop di idle dell\'hypervisor e si fermano finché l\'I/O bridge non manda un interrupt. Il core resta acceso ma quasi tutti gli slot sono vuoti.' },
   },
   highload: {
     name: 'Carico elevato', icon: '🔥',
@@ -26,6 +30,8 @@ window.WORKLOADS = {
     fpSplit: [0.5, 0.45, 0.05],
     l1iMiss: 0.03, l1dMiss: 0.06, l2Miss: 0.20, mispredict: 0.08,
     depProb: 0.55, depDist: 5, agpFrac: 0, dmaPerUs: 0.3, haltNs: 0,
+
+    t1: { threads: 32, desc: 'Server web/database: 32 richieste servite in parallelo, una per thread hardware. È il carico per cui il T1 è stato progettato: mentre un thread aspetta la memoria, gli altri tre del core lavorano.' },
   },
   image: {
     name: 'Elaborazione immagini', icon: '🖼️',
@@ -34,6 +40,8 @@ window.WORKLOADS = {
     fpSplit: [0.5, 0.45, 0.05],
     l1iMiss: 0.002, l1dMiss: 0.12, l2Miss: 0.60, mispredict: 0.02,
     depProb: 0.35, depDist: 6, agpFrac: 0, dmaPerUs: 1.0, haltNs: 0,
+
+    t1: { threads: 32, desc: 'L\'immagine viene divisa in 32 strisce, una per thread. Il T1 non ha un\'unità SIMD: i filtri diventano istruzioni intere. I dati arrivano in streaming dai 4 canali DDR2.' },
   },
   numeric: {
     name: 'Simulazione numerica', icon: '🧮',
@@ -42,6 +50,8 @@ window.WORKLOADS = {
     fpSplit: [0.5, 0.45, 0.05],
     l1iMiss: 0.001, l1dMiss: 0.08, l2Miss: 0.45, mispredict: 0.015,
     depProb: 0.7, depDist: 3, agpFrac: 0, dmaPerUs: 0, haltNs: 0,
+
+    t1: { threads: 32, desc: 'Calcolo in virgola mobile su 32 thread: tutti devono passare dall\'UNICA FPU del chip, attraverso il crossbar. È il punto debole noto del T1: la FPU diventa il collo di bottiglia.' },
   },
   gaming: {
     name: 'Gaming', icon: '🎮',
@@ -50,6 +60,8 @@ window.WORKLOADS = {
     fpSplit: [0.5, 0.45, 0.05],
     l1iMiss: 0.02, l1dMiss: 0.06, l2Miss: 0.25, mispredict: 0.07,
     depProb: 0.5, depDist: 4, agpFrac: 0.30, dmaPerUs: 0.5, haltNs: 0,
+
+    t1: { threads: 2, pioFrac: 0.3, desc: 'Un gioco del 2005 usa 1-2 thread: 30 dei 32 thread hardware restano senza lavoro e ogni istruzione paga la pipeline semplice senza predizione dei salti. I comandi grafici escono via J-Bus verso una scheda video.' },
   },
   bench: {
     name: 'Benchmark', icon: '🏁',
@@ -58,5 +70,7 @@ window.WORKLOADS = {
     fpSplit: [0.5, 0.45, 0.05],
     l1iMiss: 0.0005, l1dMiss: 0.005, l2Miss: 0.05, mispredict: 0.02,
     depProb: 0.3, depDist: 8, agpFrac: 0, dmaPerUs: 0, haltNs: 0,
+
+    t1: { threads: 32, desc: 'Benchmark di throughput: 32 copie di un programma che sta tutto in L1. Ogni core emette quasi un\'istruzione per ciclo alternando i suoi 4 thread.' },
   },
 };

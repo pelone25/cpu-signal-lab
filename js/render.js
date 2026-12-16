@@ -92,7 +92,7 @@
         let l = 0;
         for (let i = 1; i < seg.length; i++) l += Math.hypot(seg[i][0] - seg[i - 1][0], seg[i][1] - seg[i - 1][1]);
         // nello schema 1 px ≈ 10 µm di silicio; i segmenti fuori dal chip hanno ritardo di pista fisso
-        travel += OFFCHIP.test(name) ? ST.OFFCHIP_NS : l * 10 * ST.NS_PER_UM;
+        travel += (this.L.offchipRe || OFFCHIP).test(name) ? ST.OFFCHIP_NS : l * (this.L.umPerPx || 10) * ST.NS_PER_UM;
         pts = pts.concat(seg);
       }
       const cum = [0];
@@ -144,15 +144,16 @@
       ctx.font = '600 11px ui-monospace, Consolas, monospace';
       ctx.textAlign = 'left';
       ctx.fillText(d.label, d.x + 14, d.y + d.h - 4 + 16);
-      // scheda video
-      const g = L.gpuCard;
-      ctx.fillStyle = '#0d2621';
-      ctx.strokeStyle = '#2ec4b6aa';
-      ctx.lineWidth = 2;
-      roundRect(ctx, g.x, g.y, g.w, g.h, 8); ctx.fill(); ctx.stroke();
-      ctx.fillStyle = '#2ec4b6';
-      ctx.font = '600 11px ui-monospace, Consolas, monospace';
-      ctx.fillText(g.label, g.x + 10, g.y + 18);
+      // scheda video (passo 1)
+      for (const g of L.gpuCard ? [L.gpuCard] : L.cards || []) {
+        ctx.fillStyle = '#0d2621';
+        ctx.strokeStyle = '#2ec4b6aa';
+        ctx.lineWidth = 2;
+        roundRect(ctx, g.x, g.y, g.w, g.h, 8); ctx.fill(); ctx.stroke();
+        ctx.fillStyle = '#2ec4b6';
+        ctx.font = '600 11px ui-monospace, Consolas, monospace';
+        ctx.fillText(g.label, g.x + 10, g.y + 18);
+      }
       // etichette dei bus
       ctx.fillStyle = 'rgba(200,220,210,0.55)';
       ctx.font = '10px ui-monospace, Consolas, monospace';
@@ -165,7 +166,7 @@
       ctx.lineJoin = 'round';
       for (const k in this.L.segs) {
         const s = this.L.segs[k];
-        const offChip = k === 'fsb' || k.startsWith('nb') || k.startsWith('ich') || k.startsWith('disk') || k === 'clk';
+        const offChip = this.L.offchipRe ? this.L.offchipRe.test(k) : k === 'fsb' || k.startsWith('nb') || k.startsWith('ich') || k.startsWith('disk') || k === 'clk';
         ctx.strokeStyle = offChip ? 'rgba(201,162,39,0.35)' : 'rgba(150,170,210,0.16)';
         ctx.lineWidth = k === 'fsb' ? 4 : 2;
         ctx.beginPath();
@@ -198,7 +199,7 @@
         ctx.font = '10px system-ui, Segoe UI, sans-serif';
         ctx.fillText(b.sub, b.x + 7, b.y + 28);
       }
-      const fn = this['c_' + b.id] || (Sim.EXEC_UNITS.includes(b.id) ? this.c_exec : null);
+      const fn = b.painter ? this['p_' + b.painter] : this['c_' + b.id] || (Sim.EXEC_UNITS.includes(b.id) ? this.c_exec : null);
       if (fn) { ctx.save(); fn.call(this, ctx, b, sim, T, g); ctx.restore(); }
     }
 
@@ -460,6 +461,7 @@
     // ---------- overlay: halt, flush ----------
     drawOverlays(ctx, sim, T) {
       const c = this.L.core;
+      if (!this.by.ROB) return;
       if (sim.halted) {
         ctx.fillStyle = 'rgba(5,8,20,0.45)';
         ctx.fillRect(c.x, c.y, c.w, c.h);
@@ -532,8 +534,8 @@
     // a frequenza alta ci sono più fronti in volo contemporaneamente.
     drawClock(ctx, sim, T) {
       if (sim.halted) return;
-      const p = this.by.PLL, cx = p.x + p.w / 2, cy = p.y + p.h / 2;
-      const f = sim.freq, now = T / f, nsPerPx = 10 * global.SignalTiming.NS_PER_UM, maxR = 1100;
+      const p = this.by[this.L.clockId || 'PLL'], cx = p.x + p.w / 2, cy = p.y + p.h / 2;
+      const f = sim.freq, now = T / f, nsPerPx = (this.L.umPerPx || 10) * global.SignalTiming.NS_PER_UM, maxR = 1100;
       const d = this.L.die;
       ctx.save();
       ctx.beginPath(); ctx.rect(d.x, d.y, d.w, d.h); ctx.clip();
@@ -558,7 +560,7 @@
       roundRect(ctx, s.x, s.y, s.w, s.h, 8); ctx.fill(); ctx.stroke();
       ctx.fillStyle = '#7fb3ff'; ctx.font = '600 11px ui-monospace, Consolas, monospace';
       ctx.fillText('ANALIZZATORE LOGICO · ultimi 64 cicli', s.x + 10, s.y + 16);
-      const rows = [
+      const rows = this.L.scopeRows || [
         ['CLK', '#ffbe0b', null],
         ['µop emesse', '#fb8500', (x) => x.iss / 4],
         ['µop ritirate', '#2dc653', (x) => x.ret / 3],
@@ -601,7 +603,7 @@
     }
 
     drawTooltip(ctx, b) {
-      const txt = (global.BLOCK_INFO || {})[b.id];
+      const txt = (global.BLOCK_INFO || {})[b.info || b.id];
       if (!txt) return;
       const maxW = 300, lines = wrap(ctx, txt, maxW, '11px system-ui');
       const w = maxW + 16, h = lines.length * 15 + 30;
@@ -650,6 +652,7 @@
     return lines;
   }
 
+  Renderer.util = { roundRect, chip, hexA, hash, fmtInt, wrap };
   global.Renderer = Renderer;
   global.RenderColors = { KIND, KIND_LABEL, CAT, OPCOL, MULTI: MULTI_COL };
   global.fmtF = fmtF;

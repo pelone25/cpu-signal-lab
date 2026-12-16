@@ -18,17 +18,26 @@
   <h1>Verifica del simulatore</h1>
   <p>Ogni test esegue il motore senza grafica per decine di migliaia di cicli e controlla che il comportamento sia coerente con il modello e con la fisica. <a href="../index.html">← torna alla visualizzazione</a></p>
   <div id="summary">Esecuzione in corso…</div>
-  <h2>Controlli</h2>
+  <h2>Classe P6 · ~1999</h2>
   <table id="results"><tr><th>Test</th><th>Esito</th><th>Dettaglio</th></tr></table>
   <h2>Tabella di riferimento (1 GHz)</h2>
   <table id="table"></table>
   <h2>Muro della memoria: IPC al variare della frequenza</h2>
   <table id="freq"></table>
+  <h2>UltraSPARC T1 (OpenSPARC T1) · 2005</h2>
+  <p>Riferimenti dalla <em>OpenSPARC T1 Microarchitecture Specification</em> di Sun e dall'RTL pubblicato.</p>
+  <table id="results-t1"><tr><th>Test</th><th>Esito</th><th>Dettaglio</th></tr></table>
+  <h2>T1: tabella di riferimento (1.2 GHz)</h2>
+  <table id="table-t1"></table>
   <script src="../js/cpus/p6-1999.js"></script>
   <script src="../js/workloads.js"></script>
   <script src="../js/die/p6-1999-floorplan.js"></script>
   <script src="../js/timing.js"></script>
   <script src="../js/sim.js"></script>
   <script src="sim.test.js"></script>
+  <script src="../js/cpus/t1-2005.js"></script>
+  <script src="../js/die/t1-2005-floorplan.js"></script>
+  <script src="../js/sim-t1.js"></script>
+  <script src="t1.test.js"></script>
 </body>
 </html>
