@@ -682,8 +682,8 @@
         if (!P.onchip) continue;
         const st = ST.state(pk, T, f, P.total);
         if (!st) continue;
-        if (st.late && !st.arrived) late++;
-        const col = st.late ? '#ff2a2a' : (KIND[pk.kind] || '#fff');
+        if (st.multi && !st.arrived) late++;
+        const col = st.multi ? global.RenderColors.MULTI : (KIND[pk.kind] || '#fff');
         const headNs = st.head * P.total, tailNs = st.tail * P.total;
         for (const part of P.list) {
           const b = part.bus;
@@ -860,10 +860,10 @@
       }
       // violazioni di timing
       if (this.ui.late) {
-        const msg = `⚠ ${this.ui.late} segnali non arrivano entro il ciclo: a ${fmtF(sim.freq)} GHz il filo è troppo lungo (violazione di timing)`;
+        const msg = `⏳ ${this.ui.late} segnali in volo non stanno in un ciclo (${(1000 / sim.freq).toFixed(0)} ps): gli stadi li aspettano per più cicli e la CPU rallenta`;
         const w = ctx.measureText(msg).width + 20 * dpr;
-        ctx.fillStyle = 'rgba(60,5,10,0.9)'; ctx.fillRect((this.W - w) / 2, 10 * dpr, w, 26 * dpr);
-        ctx.fillStyle = '#ff8fa3'; ctx.fillText(msg, (this.W - w) / 2 + 10 * dpr, 28 * dpr);
+        ctx.fillStyle = 'rgba(60,35,0,0.92)'; ctx.fillRect((this.W - w) / 2, 10 * dpr, w, 26 * dpr);
+        ctx.fillStyle = '#ffc46b'; ctx.fillText(msg, (this.W - w) / 2 + 10 * dpr, 28 * dpr);
       }
       this.drawMinimap(ctx);
       // descrizione al passaggio del mouse

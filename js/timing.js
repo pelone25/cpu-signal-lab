@@ -1,13 +1,16 @@
 /*
  * Tempo fisico dei segnali.
  *
- * Il simulatore decide QUANDO un segnale parte (fronte di clock, in cicli).
- * Quanto ci mette ad arrivare dipende solo dal filo, NON dal clock:
- *   ritardo = lunghezza × ritardo per unità di lunghezza.
- * A 180 nm un filo globale con ripetitori fa circa 80 ps/mm.
- * Quindi a frequenza bassa il segnale arriva presto e poi aspetta il fronte
- * successivo; a frequenza alta un filo lungo può NON arrivare entro il ciclo
- * (violazione di timing) — il motivo fisico per cui un chip ha una frequenza massima.
+ * Quanto ci mette un segnale ad arrivare dipende solo dal filo e dalla logica che
+ * attraversa, NON dal clock:
+ *   tempo di uno stadio = logica (in FO4, il ritardo di una porta tipica)
+ *                       + overhead del registro (setup, clock-to-q, skew)
+ *                       + volo sul filo (lunghezza × ~80 ps/mm a 180 nm con ripetitori).
+ * Se il ciclo è più corto del tempo dello stadio, il registro a valle non può
+ * catturare il dato al fronte successivo: lo stadio deve TENERE il dato per
+ * k = ⌈tempo / periodo⌉ cicli (percorso multiciclo). Il segnale arriva quando
+ * arriva; il chip va più lento in cicli, e oltre la frequenza del percorso critico
+ * alzare i GHz non dà più prestazioni.
  */
 window.SignalTiming = {
   NS_PER_UM: 0.00008,     // 80 ps/mm
@@ -15,7 +18,38 @@ window.SignalTiming = {
   TRAIL_NS: 0.25,         // lunghezza della scia, espressa in tempo di volo
   FADE_NS: 1.2,           // per quanto resta la traccia dopo l'arrivo
 
-  // p: pacchetto {t0,t1} in cicli; T: tempo corrente in cicli; f: GHz; travelNs: tempo di volo del percorso.
+  polyLen(pts) {
+    let l = 0;
+    for (let i = 1; i < pts.length; i++) l += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+    return l;
+  },
+  // volo sul filo di un bus del die (ns); 0 se il bus non è sul die
+  wireNs(fp, name) {
+    const b = fp && fp.buses[name.replace(/^-/, '')];
+    return b ? this.polyLen(b.pts) * this.NS_PER_UM : 0;
+  },
+  // tempo totale di uno stadio che termina sul bus `name` (ns)
+  busStageNs(cpu, fp, name) {
+    const t = cpu.timing, b = fp && fp.buses[name.replace(/^-/, '')];
+    const logic = b && b.logic != null ? b.logic : t.busLogicFO4;
+    return (logic + t.latchFO4) * t.fo4Ns + this.wireNs(fp, name);
+  },
+  // tempo di uno stadio interno di un'unità (ALU, cache...) (ns)
+  unitStageNs(cpu, unit) {
+    const t = cpu.timing;
+    return ((t.unitFO4[unit] ?? t.busLogicFO4) + t.latchFO4) * t.fo4Ns;
+  },
+  // tutti gli stadi del chip con il loro tempo, dal più lento
+  stages(cpu, fp) {
+    const out = [];
+    if (fp) for (const n in fp.buses) if (!fp.buses[n].offchip) out.push({ id: n, name: fp.buses[n].name, ns: this.busStageNs(cpu, fp, n), wire: this.wireNs(fp, n) });
+    for (const u in cpu.timing.unitFO4) out.push({ id: u, name: (cpu.timing.unitNames || {})[u] || 'stadio ' + u, ns: this.unitStageNs(cpu, u), wire: 0 });
+    return out.sort((a, b) => b.ns - a.ns);
+  },
+  // frequenza massima: quella del percorso critico
+  fmaxGHz(cpu, fp) { return 1 / this.stages(cpu, fp)[0].ns; },
+
+  // p: pacchetto {t0,t1,k} in cicli; T: tempo corrente in cicli; f: GHz; travelNs: tempo di volo del percorso.
   state(p, T, f, travelNs) {
     const now = T / f, t0 = p.t0 / f, t1 = p.t1 / f;
     const el = now - t0;
@@ -26,9 +60,9 @@ window.SignalTiming = {
     if (now > end + this.FADE_NS) return null;
     const head = Math.min(1, el / travel);
     const tail = Math.max(0, (el - this.TRAIL_NS) / travel);
-    // violazione: un trasferimento "da un ciclo" che arriva dopo il fronte successivo
-    const late = (p.t1 - p.t0) <= 2.01 && arrive > t1 + 1e-6;
+    // stadio multiciclo: il segnale non sta in un ciclo, il chip lo aspetta k cicli
+    const multi = (p.k || 1) > 1;
     const fade = now > end ? 1 - (now - end) / this.FADE_NS : 1;
-    return { head, tail: Math.min(head, tail), arrived: el >= travel, late, fade, waiting: el >= travel && now < t1 };
+    return { head, tail: Math.min(head, tail), arrived: el >= travel, multi, k: p.k || 1, fade, waiting: el >= travel && now < t1 };
   },
 };

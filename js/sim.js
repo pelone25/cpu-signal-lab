@@ -11,6 +11,12 @@
  * (RAM, FSB, AGP, GPU) ha latenze fisse in NANOSECONDI: quindi a frequenza più
  * alta costa più cicli. È il "muro della memoria".
  *
+ * Anche DENTRO il chip il tempo è fisico: ogni stadio ha un tempo in ns (logica
+ * in FO4 + registro + volo sul filo, vedi timing.js). A frequenza alta uno stadio
+ * che non sta in un ciclo diventa multiciclo: tiene il dato k = ⌈t/T⌉ cicli
+ * (latenza +k-1 e un'operazione ogni k cicli). Nessun segnale "arriva in tempo per
+ * magia": oltre la frequenza del percorso critico più GHz non danno più velocità.
+ *
  * Gli eventi visivi (pacchetti che viaggiano sui fili) sono emessi come
  * { path:[segmenti], t0, t1, kind, label } in unità di ciclo: il renderer li
  * interpola. Con opts.visual = false non vengono generati (test veloci).
@@ -71,7 +77,37 @@
       this.visual = opts.visual !== false;
       this.rawWorkload = workload;
       this.w = deriveWorkload(workload, cpu);
+      this.fp = opts.floorplan || (global.DIE_FLOORPLANS && global.DIE_FLOORPLANS[cpu.id]) || null;
+      this.computeTiming();
       this.reset();
+    }
+
+    // ---------- tempo fisico degli stadi ----------
+    computeTiming() {
+      this.kc = {};
+      const T = global.SignalTiming;
+      this.hasTiming = !!(T && this.cpu.timing);
+      // composizione di stadi in serie: latenza = 1 + Σ(k-1), occupazione = max k
+      const chain = (...ks) => ({ lat: 1 + ks.reduce((a, k) => a + k - 1, 0), occ: Math.max(...ks) });
+      this.stF = chain(this.U('L1I'), this.K('l1i_fetch'));
+      this.stF.occ = Math.max(this.stF.occ, this.K('btb_fetch'));
+      this.stD = chain(this.K('fetch_dec'), this.K('dec_rat'));
+      this.stR = chain(this.U('RAT'), this.K('rat_rs'));
+      this.stRet = chain(this.K('rob_ret'), this.U('RET'));
+      this.kFront = Math.max(this.stF.occ, this.stD.occ, this.stR.occ);
+    }
+    kOf(ns) { return Math.max(1, Math.ceil(ns * this.freq - 1e-9)); }
+    // cicli per uno stadio che termina sul bus `name`
+    K(name) {
+      if (!this.hasTiming) return 1;
+      const n = name.replace(/^-/, '');
+      return this.kc[n] || (this.kc[n] = this.kOf(global.SignalTiming.busStageNs(this.cpu, this.fp, n)));
+    }
+    // cicli per uno stadio interno di un'unità
+    U(unit) {
+      if (!this.hasTiming) return 1;
+      const key = '#' + unit;
+      return this.kc[key] || (this.kc[key] = this.kOf(global.SignalTiming.unitStageNs(this.cpu, unit)));
     }
 
     setWorkload(w) {
@@ -80,7 +116,7 @@
       this.resetStats();
     }
 
-    setFreq(f) { this.freq = f; }
+    setFreq(f) { this.freq = f; this.computeTiming(); }
 
     reset() {
       this.rand = makeRng(this.seed);
@@ -95,6 +131,8 @@
       this.busFreeAt = 0;
       this.mshrList = [];
       this.fpdivBusyUntil = 0;
+      this.unitBusy = {};
+      this.fetchBusy = 0; this.decBusy = 0; this.renBusy = 0; this.retBusy = 0;
       this.sbBusyUntil = 0;
       this.wcCount = 0;
       this.gpu = { queue: [], busyUntil: 0, inFrame: 0, lastFrameAt: -1e9 };
@@ -117,14 +155,21 @@
         haltCycles: 0, halts: 0, irqs: 0,
         stallFrontend: 0, stallMemory: 0, stallExec: 0, robFullCycles: 0, sbFullCycles: 0,
         fsbBusy: 0, agpLines: 0, gpuCmds: 0, gpuFrames: 0, gpuBusy: 0, gpuStallCycles: 0, dma: 0,
-        wpRetired: 0, orderErr: 0, maxRob: 0, maxRs: 0,
+        wpRetired: 0, orderErr: 0, maxRob: 0, maxRs: 0, hops: 0, multiHops: 0,
       };
     }
 
     // ---------- helpers visivi ----------
-    pk(path, t0, t1, kind, label) {
+    pk(path, t0, t1, kind, label, k) {
+      if (k) { this.stats.hops++; if (k > 1) this.stats.multiHops++; }
       if (!this.visual) return;
-      this.packets.push({ id: ++this.pkId, path, t0, t1: Math.max(t1, t0 + 0.5), kind, label: label || '' });
+      this.packets.push({ id: ++this.pkId, path, t0, t1: Math.max(t1, t0 + 0.5), kind, label: label || '', k: k || 1 });
+    }
+    // trasferimento su un bus del die: dura i cicli che servono davvero al segnale
+    hop(bus, t0, kind, label) {
+      const k = this.K(bus);
+      this.pk([bus], t0, t0 + k, kind, label, k);
+      return k;
     }
     span(u, t0, t1) {
       if (!this.visual) return;
@@ -221,7 +266,8 @@
         if (ins.state === 'flushed') continue;
         if (ins.doneAt <= now) {
           ins.state = 'done';
-          this.pk([ins.unit + '_rob'], now, now + 1, ins.wp ? 'wp' : 'wb', ins.mn);
+          const kw = this.K(ins.unit + '_rob');
+          this.pk([ins.unit + '_rob'], now - kw + 1, now + 1, ins.wp ? 'wp' : 'wb', ins.mn, kw);
           if (ins.op === 'branch' && ins.mispred) this.flush(ins);
         } else remaining.push(ins);
       }
@@ -248,23 +294,24 @@
       this.stats.flushes++;
       this.fe.wrongPath = false;
       this.fe.halting = false;
-      this.fe.stallUntil = now + this.cpu.redirectPenalty;
+      const kr = this.K('ALU1_fetch');
+      this.fe.stallUntil = now + kr + (this.cpu.redirectPenalty - 1) * this.kFront;
       this.fe.stallReason = 'mispredict';
-      if (this.visual) {
-        this.flashes.push({ t: now, kind: 'flush', n });
-        this.pk(['ALU1_fetch'], now, now + 2, 'flush', 'REDIRECT');
-      }
+      if (this.visual) this.flashes.push({ t: now, kind: 'flush', n });
+      this.pk(['ALU1_fetch'], now, now + kr + 1, 'flush', 'REDIRECT', kr);
     }
 
     retire() {
       const now = this.now, c = this.cpu, st = this.stats;
       let n = 0, stores = 0;
+      if (now < this.retBusy) { this.ci.ret = 0; return; }
+      const kRet = this.stRet.lat, ksb = this.K('ret_sb');
       while (n < c.retireWidth && this.rob.length) {
         const ins = this.rob[0];
-        if (ins.state !== 'done') break;
+        if (ins.state !== 'done' || ins.doneAt + kRet - 1 > now) break;
         if (ins.op === 'store') {
           if (this.sb.length >= c.sbSize) { this.ci.sbFull = true; st.sbFullCycles++; break; }
-          this.sb.push({ id: ins.id, t: now, agp: ins.agp, mem: ins.mem, mn: ins.mn });
+          this.sb.push({ id: ins.id, t: now + ksb - 1, agp: ins.agp, mem: ins.mem, mn: ins.mn });
           stores++;
         }
         this.rob.shift();
@@ -282,10 +329,12 @@
       }
       this.ci.ret = n;
       if (n) {
+        this.retBusy = now + this.stRet.occ;
         this.a('RET', n); this.a('ROB'); this.a('RF', n);
-        this.pk(['rob_ret'], now, now + 1, 'wb');
-        this.pk(['ret_rf'], now, now + 1, 'wb');
-        if (stores) { this.pk(['ret_sb'], now, now + 1, 'store'); this.a('SB'); }
+        const kr = this.K('rob_ret');
+        this.pk(['rob_ret'], now - kr + 1, now + 1, 'wb', '', kr);
+        this.hop('ret_rf', now, 'wb');
+        if (stores) { this.hop('ret_sb', now, 'store'); this.a('SB'); }
       }
     }
 
@@ -325,34 +374,35 @@
         if (this.gpu.queue.length >= c.gpu.queueMax) { st.gpuStallCycles++; return; }
         this.sb.shift();
         this.a('SB'); this.a('BIU');
-        this.pk(['sb_biu'], now, now + 1, 'agp');
+        const kb = this.hop('sb_biu', now, 'agp');
         if (++this.wcCount >= 8) { // buffer write-combining pieno: una linea da 32 B parte sul bus
           this.wcCount = 0;
-          const start = this.busAcquire(now + 1);
+          const start = this.busAcquire(now + kb);
           const arrive = start + Math.max(2, c.agp.latencyNs * f);
           this.pk(['fsb', 'nb_agp'], start, arrive, 'agp', 'AGP');
           this.span('NB', start, arrive);
           this.gpu.queue.push(arrive);
           st.agpLines++;
         }
-        this.sbBusyUntil = now + 1;
+        this.sbBusyUntil = now + kb;
       } else {
         this.sb.shift();
         st.l1dAcc++;
         this.a('SB'); this.a('L1D'); this.a('DTLB');
-        this.pk(['sb_l1d'], now, now + 1, 'store', e.mn);
+        const ks = this.hop('sb_l1d', now, 'store', e.mn);
         if (e.mem === 'L1') {
           st.l1dHit++;
-          this.sbBusyUntil = now + 1;
+          this.sbBusyUntil = now + ks;
         } else { // write-allocate: la linea va prima letta (RFO)
           st.l2Acc++;
-          const t = now + 1;
-          this.pk(['l1d_l2'], t, t + 1, 'miss', 'RFO');
+          const t = now + ks;
+          const km = this.hop('l1d_l2', t, 'miss', 'RFO'), l2c = c.l2.lat * this.U('L2');
           let ready;
-          if (e.mem === 'L2') { st.l2Hit++; ready = t + 1 + c.l2.lat; this.span('L2', t + 1, ready); }
-          else { this.span('L2', t + 1, t + 1 + c.l2.lat); ready = this.ramAccess(t + 1 + c.l2.lat); }
-          this.pk(['-l1d_l2'], ready, ready + 1, 'fill');
-          this.sbBusyUntil = ready + 1;
+          if (e.mem === 'L2') { st.l2Hit++; ready = t + km + l2c; this.span('L2', t + km, ready); }
+          else { this.span('L2', t + km, t + km + l2c); ready = this.ramAccess(t + km + l2c); }
+          const kf = this.K('l1d_l2');
+          this.pk(['-l1d_l2'], ready, ready + kf, 'fill', '', kf);
+          this.sbBusyUntil = ready + kf;
         }
       }
     }
@@ -367,12 +417,13 @@
           const ins = this.rs[i];
           if (ins.t >= now) continue;
           const unit = map[ins.op];
-          if (!unit || used[unit]) continue;
+          if (!unit || used[unit] || this.unitBusy[unit] > now) continue;
           if (ins.op === 'fpdiv' && now < this.fpdivBusyUntil) continue;
           if (!depOk(ins.dep) || !depOk(ins.dep2)) continue;
           if (ins.op === 'load' && ins.mem !== 'L1' && this.mshrList.length >= c.mshr) continue;
           this.rs.splice(i, 1);
           used[unit] = 1;
+          this.unitBusy[unit] = now + this.U(unit);
           this.execute(ins, unit);
           this.ci.iss++;
           this.stats.issued++;
@@ -385,37 +436,40 @@
     execute(ins, unit) {
       const now = this.now, c = this.cpu, st = this.stats;
       ins.state = 'ex'; ins.unit = unit; ins.issueAt = now;
-      this.pk(['rs_' + unit], now, now + 1, ins.wp ? 'wp' : 'inst', ins.mn);
+      const ki = this.hop('rs_' + unit, now, ins.wp ? 'wp' : 'inst', ins.mn);
+      const kw = this.K(unit + '_rob');
       let done;
       if (ins.op === 'load') {
         st.l1dAcc++;
-        const tl = now + 1;
+        const tl = now + ki, kl = this.K('load_l1d');
+        const l1c = kl + (c.l1d.lat - 1) * this.U('L1D');      // accesso L1D in cicli
         this.span('LOAD', tl, tl + 1);
         this.span('DTLB', tl, tl + 1);
-        this.span('L1D', tl, tl + c.l1d.lat);
-        this.pk(['load_l1d'], tl, tl + 1, 'load', ins.mn);
+        this.span('L1D', tl, tl + l1c);
+        this.hop('load_l1d', tl, 'load', ins.mn);
         if (ins.mem === 'L1') {
           st.l1dHit++;
-          done = now + 1 + c.l1d.lat;
-          this.pk(['-load_l1d'], done - 1, done, 'fill');
+          done = tl + l1c + kw - 1;
+          this.pk(['-load_l1d'], tl + l1c - kl, tl + l1c, 'fill', '', kl);
         } else {
           st.l2Acc++;
           this.ci.miss = 1;
-          const tm = now + 1 + c.l1d.lat;
-          this.pk(['l1d_l2'], tm - 1, tm, 'miss', 'MISS');
+          const tm = tl + l1c, km = this.K('l1d_l2'), l2c = c.l2.lat * this.U('L2');
+          this.pk(['l1d_l2'], tm - 1, tm + km - 1, 'miss', 'MISS', km);
+          const t2 = tm + km - 1;
           let ready;
-          if (ins.mem === 'L2') { st.l2Hit++; ready = tm + c.l2.lat; this.span('L2', tm, ready); }
-          else { this.span('L2', tm, tm + c.l2.lat); ready = this.ramAccess(tm + c.l2.lat); }
-          this.pk(['-l1d_l2'], ready, ready + 1, 'fill');
-          this.pk(['-load_l1d'], ready + 1, ready + 2, 'fill');
-          done = ready + 2;
+          if (ins.mem === 'L2') { st.l2Hit++; ready = t2 + l2c; this.span('L2', t2, ready); }
+          else { this.span('L2', t2, t2 + l2c); ready = this.ramAccess(t2 + l2c); }
+          this.pk(['-l1d_l2'], ready, ready + km, 'fill', '', km);
+          this.pk(['-load_l1d'], ready + km, ready + km + kl, 'fill', '', kl);
+          done = ready + km + kl + kw - 1;
           this.mshrList.push(done);
         }
       } else {
-        const lat = c.lat[ins.op];
-        done = now + 1 + lat;
+        const lat = c.lat[ins.op] * this.U(unit);
+        done = now + ki + lat + kw - 1;
         if (ins.op === 'fpdiv') this.fpdivBusyUntil = done;
-        this.span(unit, now + 1, done);
+        this.span(unit, now + ki, done);
       }
       ins.doneAt = done;
       ins.lat = done - now;
@@ -425,12 +479,13 @@
     rename() {
       const now = this.now, c = this.cpu;
       let n = 0;
+      if (now < this.renBusy) return;
       while (n < c.renameWidth && this.decQ.length && this.decQ[0].t < now) {
         if (this.rob.length >= c.robSize) { this.ci.robFull = true; break; }
         const ins = this.decQ[0];
         if (ins.op !== 'hlt' && this.rs.length >= c.rsSize) break;
         this.decQ.shift();
-        ins.t = now;
+        ins.t = now + this.stR.lat - 1;
         ins.slot = this.robTail;
         this.robTail = (this.robTail + 1) % c.robSize;
         this.rob.push(ins);
@@ -439,9 +494,10 @@
         n++;
       }
       if (n) {
+        this.renBusy = now + this.stR.occ;
         this.a('RAT', n);
-        this.pk(['rat_rob'], now, now + 1, 'inst');
-        this.pk(['rat_rs'], now, now + 1, 'inst');
+        this.hop('rat_rob', now, 'inst');
+        this.hop('rat_rs', now + this.stR.lat - this.K('rat_rs'), 'inst');
       }
       if (this.rob.length > this.stats.maxRob) this.stats.maxRob = this.rob.length;
       if (this.rs.length > this.stats.maxRs) this.stats.maxRs = this.rs.length;
@@ -450,17 +506,19 @@
     decode() {
       const now = this.now, c = this.cpu;
       let n = 0;
+      if (now < this.decBusy) return;
       while (n < c.decodeWidth && this.fetchQ.length && this.fetchQ[0].t < now && this.decQ.length < c.decQSize) {
         const ins = this.fetchQ.shift();
         ins.state = 'dq';
-        ins.t = now;
+        ins.t = now + this.stD.lat - 1;
         this.decQ.push(ins);
         n++;
       }
       if (n) {
+        this.decBusy = now + this.stD.occ;
         this.a('DEC', n);
-        this.pk(['fetch_dec'], now, now + 1, 'inst');
-        this.pk(['dec_rat'], now, now + 1, 'inst');
+        const kf = this.hop('fetch_dec', now, 'inst');
+        this.hop('dec_rat', now + kf - 1, 'inst');
       }
     }
 
@@ -472,43 +530,47 @@
           st.irqs++;
           this.lastIrqAt = now;
           this.a('APIC');
-          this.pk(['apic_fetch'], now, now + 2, 'irq', 'WAKE');
-          this.fe.stallUntil = now + 2;
+          const ka = this.K('apic_fetch');
+          this.pk(['apic_fetch'], now, now + ka + 1, 'irq', 'WAKE', ka);
+          this.fe.stallUntil = now + ka + 1;
           this.fe.stallReason = 'irq';
         }
         return;
       }
-      if (this.fe.halting || now < this.fe.stallUntil) return;
+      if (this.fe.halting || now < this.fe.stallUntil || now < this.fetchBusy) return;
       if (this.fetchQ.length > c.fetchQSize - c.fetchWidth) return;
       st.l1iAcc++;
       this.a('L1I'); this.a('ITLB'); this.a('FETCH');
       if (this.rand() < w.pL1iMiss) {
         st.l1iMiss++;
         st.l2Acc++;
-        const t = now + 1;
-        this.pk(['-l2_l1i'], now, t, 'miss', 'MISS');
+        const kq = this.K('l2_l1i'), t = now + kq, l2c = c.l2.lat * this.U('L2');
+        this.pk(['-l2_l1i'], now, t, 'miss', 'MISS', kq);
         let ready;
-        if (this.rand() < w.pL2Hit) { st.l2Hit++; ready = t + c.l2.lat; this.span('L2', t, ready); }
-        else { this.span('L2', t, t + c.l2.lat); ready = this.ramAccess(t + c.l2.lat); }
-        this.pk(['l2_l1i'], ready, ready + 1, 'fill');
-        this.fe.stallUntil = ready + 1;
+        if (this.rand() < w.pL2Hit) { st.l2Hit++; ready = t + l2c; this.span('L2', t, ready); }
+        else { this.span('L2', t, t + l2c); ready = this.ramAccess(t + l2c); }
+        this.pk(['l2_l1i'], ready, ready + kq, 'fill', '', kq);
+        this.fe.stallUntil = ready + kq;
         this.fe.stallReason = 'icache';
         return;
       }
       let n = 0;
+      this.fetchBusy = now + this.stF.occ;
       while (n < c.fetchWidth) {
         const ins = this.genInstr(this.fe.wrongPath);
+        ins.t = now + this.stF.lat - 1;
         this.fetchQ.push(ins);
         n++;
         if (ins.op === 'hlt') { this.fe.halting = true; break; }
         if (ins.op === 'branch') {
           this.a('BTB');
-          this.pk(['btb_fetch'], now, now + 1, 'ctrl');
+          this.hop('btb_fetch', now, 'ctrl');
           if (ins.mispred) this.fe.wrongPath = true;
           if (ins.taken) break;
         }
       }
-      this.pk(['l1i_fetch'], now, now + 1, this.fe.wrongPath ? 'wp' : 'inst');
+      const kl = this.K('l1i_fetch');
+      this.pk(['l1i_fetch'], now + this.stF.lat - kl, now + this.stF.lat, this.fe.wrongPath ? 'wp' : 'inst', '', kl);
     }
 
     gpuStep() {

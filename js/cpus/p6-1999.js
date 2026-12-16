@@ -39,7 +39,19 @@ window.CPU_MODELS.p6_1999 = {
   redirectPenalty: 9,  // cicli extra di front-end dopo un salto sbagliato (~12 totali)
   bpFactor: 1.0,       // qualità del branch predictor (1 = riferimento)
 
-  // Latenze di esecuzione (cicli)
+  // Tempo fisico degli stadi (vedi js/timing.js). FO4 = ritardo di un inverter che
+  // pilota 4 copie di sé: ~65 ps a 180 nm. Ogni stadio = logica + 3 FO4 di registro + filo.
+  // Il percorso critico (ALU0 + bypass, ~13.5 FO4 ≈ 0.88 ns) fissa la frequenza
+  // massima a ~1.14 GHz, in linea con il massimo raggiunto in produzione (1.13 GHz).
+  timing: {
+    fo4Ns: 0.065,
+    latchFO4: 3,
+    busLogicFO4: 2,     // stadio di solo trasporto: driver + ricevitore
+    unitFO4: { ALU0: 10.5, ALU1: 10.4, FPU: 10, SIMD: 9.5, LOAD: 9.5, STORE: 9, L1I: 10, L1D: 10, L2: 9, RAT: 10, RET: 9 },
+    unitNames: { ALU0: 'ALU 0 + bypass', ALU1: 'ALU 1 + bypass', FPU: 'stadio FPU', SIMD: 'stadio MMX/SSE', LOAD: 'AGU load', STORE: 'AGU store', L1I: 'lettura L1I', L1D: 'lettura L1D', L2: 'stadio L2', RAT: 'rename (RAT)', RET: 'logica di retire' },
+  },
+
+  // Latenze di esecuzione (cicli alla frequenza di progetto)
   lat: { int: 1, branch: 1, fpadd: 3, fpmul: 5, fpdiv: 32, simd: 2, store: 1 },
 
   // Gerarchia di memoria

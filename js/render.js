@@ -10,6 +10,7 @@
     front: '#3a86ff', ooo: '#9b5de5', exec: '#fb8500', mem: '#06d6a0',
     io: '#8d99ae', gpu: '#2ec4b6', clock: '#ffbe0b', info: '#5c677d',
   };
+  const MULTI_COL = '#ffa62b';   // segnale che richiede più di un ciclo
   const KIND = {
     inst: '#4cc9f0', wb: '#a0c4ff', wp: '#ff6b6b', load: '#7ae582', store: '#ffb703',
     miss: '#ff4d6d', fill: '#c7f464', agp: '#ffd60a', gpu: '#80ffdb', dma: '#c77dff',
@@ -492,8 +493,8 @@
         const path = this.getPath(p.path);
         const st = global.SignalTiming.state(p, T, f, path.travel);
         if (!st) continue;
-        const col = st.late ? '#ff2a2a' : (KIND[p.kind] || '#fff');
-        if (st.late && !st.arrived) late++;
+        const col = st.multi ? MULTI_COL : (KIND[p.kind] || '#fff');
+        if (st.multi && !st.arrived) late++;
         // traccia: tutto il tratto già percorso resta debolmente acceso e sfuma
         ctx.globalAlpha = st.fade;
         this.strokeSub(ctx, path, 0, st.head, hexA(col, 0.18), 2);
@@ -503,9 +504,9 @@
         if (!st.arrived || st.waiting) {
           ctx.fillStyle = hexA(col, 0.25); ctx.beginPath(); ctx.arc(x, y, st.waiting ? 6 : 9, 0, 7); ctx.fill();
           ctx.fillStyle = col; ctx.beginPath(); ctx.arc(x, y, st.waiting ? 3 : 4, 0, 7); ctx.fill();
-          if (showLabels && (p.label || st.late) && path.len > 60) {
+          if (showLabels && (p.label || st.multi) && path.len > 60) {
             ctx.fillStyle = col; ctx.font = '600 9px ui-monospace, Consolas, monospace';
-            ctx.fillText(st.late ? 'IN RITARDO!' : p.label, x + 7, y - 6);
+            ctx.fillText(st.multi ? `${st.k} CICLI` : p.label, x + 7, y - 6);
           }
         }
         ctx.globalAlpha = 1;
@@ -650,6 +651,6 @@
   }
 
   global.Renderer = Renderer;
-  global.RenderColors = { KIND, KIND_LABEL, CAT, OPCOL };
+  global.RenderColors = { KIND, KIND_LABEL, CAT, OPCOL, MULTI: MULTI_COL };
   global.fmtF = fmtF;
 })(window);

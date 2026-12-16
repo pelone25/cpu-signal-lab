@@ -9,6 +9,8 @@
  *
  * kind: sram | cam | regfile | rom | logic | dp (datapath) | pll | diode
  * buses: fili globali sui metalli alti (M4/M5) che collegano le sezioni.
+ *        logic: profondità della logica dello stadio che pilota il bus, in FO4
+ *        (se assente: solo driver/ricevitore, cpu.timing.busLogicFO4).
  *        Le chiavi coincidono con i segmenti emessi dal simulatore.
  */
 window.DIE_FLOORPLANS = window.DIE_FLOORPLANS || {};
@@ -51,38 +53,38 @@ window.DIE_FLOORPLANS.p6_1999 = {
 
   // Bus globali: punti in µm, numero di fili, nome.
   buses: {
-    l2_l1i: { pts: [[1400, 5800], [1400, 1500]], bits: 256, name: 'L2 → L1I (linea 256 bit)' },
-    l1i_fetch: { pts: [[2400, 1300], [5300, 1300]], bits: 128, name: 'L1I → fetch (16 byte)' },
-    btb_fetch: { pts: [[4300, 800], [5300, 800]], bits: 32, name: 'BTB → fetch (indirizzo predetto)' },
-    fetch_dec: { pts: [[5800, 1000], [6800, 1000]], bits: 128, name: 'fetch → decoder' },
+    l2_l1i: { pts: [[1400, 5800], [1400, 1500]], bits: 256, logic: 3, name: 'L2 → L1I (linea 256 bit)' },
+    l1i_fetch: { pts: [[2400, 1300], [5300, 1300]], bits: 128, logic: 6, name: 'L1I → fetch (16 byte)' },
+    btb_fetch: { pts: [[4300, 800], [5300, 800]], bits: 32, logic: 5, name: 'BTB → fetch (indirizzo predetto)' },
+    fetch_dec: { pts: [[5800, 1000], [6800, 1000]], bits: 128, logic: 9, name: 'fetch → decoder' },
     dec_rat: { pts: [[7000, 1500], [7000, 1925], [900, 1925], [900, 2300]], bits: 96, name: 'decoder → rename (3 µop)' },
     rat_rob: { pts: [[1200, 2900], [1900, 2900]], bits: 96, name: 'rename → ROB' },
     rat_rs: { pts: [[1000, 3200], [1000, 3560], [5300, 3560], [5300, 3200]], bits: 96, name: 'rename → reservation station' },
-    rs_ALU0: { pts: [[4600, 3300], [4600, 3750], [800, 3750], [800, 4300]], bits: 64, name: 'dispatch porta 0 → ALU0' },
-    rs_ALU1: { pts: [[4750, 3300], [4750, 3830], [1850, 3830], [1850, 4300]], bits: 64, name: 'dispatch porta 1 → ALU1' },
-    rs_FPU: { pts: [[4900, 3300], [4900, 3910], [3650, 3910], [3650, 4300]], bits: 64, name: 'dispatch porta 0 → FPU' },
-    rs_SIMD: { pts: [[5900, 3300], [5900, 4300]], bits: 64, name: 'dispatch porte 0/1 → SIMD' },
-    rs_LOAD: { pts: [[6050, 3300], [6050, 3750], [7300, 3750], [7300, 4300]], bits: 64, name: 'dispatch porta 2 → load' },
-    rs_STORE: { pts: [[6200, 3300], [6200, 3830], [8050, 3830], [8050, 4300]], bits: 64, name: 'dispatch porte 3/4 → store' },
+    rs_ALU0: { pts: [[4600, 3300], [4600, 3750], [800, 3750], [800, 4300]], bits: 64, logic: 4, name: 'dispatch porta 0 → ALU0' },
+    rs_ALU1: { pts: [[4750, 3300], [4750, 3830], [1850, 3830], [1850, 4300]], bits: 64, logic: 4, name: 'dispatch porta 1 → ALU1' },
+    rs_FPU: { pts: [[4900, 3300], [4900, 3910], [3650, 3910], [3650, 4300]], bits: 64, logic: 4, name: 'dispatch porta 0 → FPU' },
+    rs_SIMD: { pts: [[5900, 3300], [5900, 4300]], bits: 64, logic: 4, name: 'dispatch porte 0/1 → SIMD' },
+    rs_LOAD: { pts: [[6050, 3300], [6050, 3750], [7300, 3750], [7300, 4300]], bits: 64, logic: 4, name: 'dispatch porta 2 → load' },
+    rs_STORE: { pts: [[6200, 3300], [6200, 3830], [8050, 3830], [8050, 4300]], bits: 64, logic: 4, name: 'dispatch porte 3/4 → store' },
     ALU0_rob: { pts: [[1000, 4300], [1000, 3990], [2000, 3990], [2000, 3300]], bits: 40, name: 'writeback ALU0 → ROB' },
     ALU1_rob: { pts: [[2050, 4300], [2050, 4070], [2400, 4070], [2400, 3300]], bits: 40, name: 'writeback ALU1 → ROB' },
     FPU_rob: { pts: [[3900, 4300], [3900, 3300]], bits: 40, name: 'writeback FPU → ROB' },
     SIMD_rob: { pts: [[6100, 4300], [6100, 4150], [4050, 4150], [4050, 3300]], bits: 40, name: 'writeback SIMD → ROB' },
     LOAD_rob: { pts: [[7500, 4300], [7500, 4230], [4150, 4230], [4150, 3300]], bits: 40, name: 'writeback load → ROB' },
     STORE_rob: { pts: [[8250, 4300], [8250, 4310], [4250, 4310], [4250, 3300]], bits: 40, name: 'completamento store → ROB' },
-    rob_ret: { pts: [[4000, 2300], [4000, 2100], [7975, 2100], [7975, 2500]], bits: 48, name: 'ROB → retire' },
+    rob_ret: { pts: [[4000, 2300], [4000, 2100], [7975, 2100], [7975, 2500]], bits: 48, logic: 3, name: 'ROB → retire' },
     ret_rf: { pts: [[7700, 2900], [7200, 2900]], bits: 32, name: 'retire → register file' },
     ret_sb: { pts: [[8200, 3200], [8200, 3500], [8775, 3500], [8775, 3900]], bits: 64, name: 'retire → store buffer' },
-    load_l1d: { pts: [[7300, 5100], [7300, 5725], [8600, 5725], [8600, 6200]], bits: 64, name: 'load ↔ L1D' },
-    sb_l1d: { pts: [[8900, 4900], [8900, 6200]], bits: 64, name: 'store buffer → L1D' },
+    load_l1d: { pts: [[7300, 5100], [7300, 5725], [8600, 5725], [8600, 6200]], bits: 64, logic: 5, name: 'load ↔ L1D' },
+    sb_l1d: { pts: [[8900, 4900], [8900, 6200]], bits: 64, logic: 5, name: 'store buffer → L1D' },
     l1d_l2: { pts: [[8000, 7000], [8000, 7700]], bits: 256, name: 'L1D ↔ L2 (linea 256 bit)' },
     l2_biu: { pts: [[9800, 7600], [9800, 5500]], bits: 64, name: 'L2 ↔ BIU' },
-    fsb: { pts: [[9900, 3800], [10330, 3800]], bits: 64, name: 'FSB → pad (verso Northbridge)' },
-    clk: { pts: [[10330, 1100], [9800, 1100]], bits: 1, name: 'BCLK 133 MHz dal pad' },
+    fsb: { pts: [[9900, 3800], [10330, 3800]], bits: 64, offchip: true, name: 'FSB → pad (verso Northbridge)' },
+    clk: { pts: [[10330, 1100], [9800, 1100]], bits: 1, offchip: true, name: 'BCLK 133 MHz dal pad' },
     biu_apic: { pts: [[9300, 2600], [8900, 2600]], bits: 8, name: 'BIU → APIC (interrupt)' },
     apic_fetch: { pts: [[8600, 2300], [8600, 1700], [5800, 1700], [5800, 1500]], bits: 4, name: 'APIC → fetch (risveglio)' },
     sb_biu: { pts: [[9050, 4200], [9400, 4200]], bits: 64, name: 'store buffer → write-combining' },
-    ALU1_fetch: { pts: [[1700, 4300], [1700, 1700], [5200, 1700], [5200, 1500]], bits: 32, name: 'REDIRECT: salto sbagliato → fetch' },
+    ALU1_fetch: { pts: [[1700, 4300], [1700, 1700], [5200, 1700], [5200, 1500]], bits: 32, logic: 2, name: 'REDIRECT: salto sbagliato → fetch' },
   },
   // Albero del clock (H-tree sui metalli alti) e tronco dal PLL
   clock: { root: [5200, 4400], trunk: [[9725, 1100], [9725, 1925], [9050, 1925], [9050, 4400], [5200, 4400]], levels: [2400, 1700, 1200, 850, 600] },

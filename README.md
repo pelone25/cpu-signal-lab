@@ -32,9 +32,13 @@ FSB 133 MHz, RAM SDRAM PC133, scheda video AGP.
 
 ### Fisica rispettata
 - La **velocità di propagazione dei segnali è fissa** (~80 ps/mm, filo globale con ripetitori a 180 nm)
-  e non dipende dal clock: abbassando i GHz i fronti arrivano solo più di rado. A frequenze troppo alte
-  i segnali sui fili lunghi arrivano dopo il fronte successivo e sono mostrati in **rosso**
-  (violazione di timing): è il limite fisico della frequenza.
+  e non dipende dal clock: abbassando i GHz i fronti arrivano solo più di rado.
+- **Ogni stadio ha un tempo fisico**: logica (in FO4, ~65 ps a 180 nm) + registro (3 FO4) + volo sul filo,
+  con le lunghezze vere dei bus del die. Se il ciclo è più corto, lo stadio diventa **multiciclo**: tiene il dato
+  ⌈tempo/periodo⌉ cicli, quindi la latenza cresce e passa un'operazione ogni k cicli (segnali in **arancione**).
+  Nessun segnale arriva "per magia" in un ciclo. Il percorso critico (ALU 0 + bypass, ~880 ps) dà una frequenza
+  massima di ~1.14 GHz, come il massimo reale della famiglia (1.13 GHz): oltre, più GHz non danno più velocità
+  (e la potenza continua a salire).
 - La latenza di RAM/FSB/GPU è in **nanosecondi**: più GHz = più cicli di attesa (muro della memoria).
 - Potenza ∝ C·V²·f con la tensione che deve salire con la frequenza; temperatura a regime.
 
@@ -46,9 +50,10 @@ strutture fisicamente corrette per il nodo 180 nm (cella SRAM 6T ≈ 2.6 × 2.15
 hit rate, salti), la macchina è simulata ciclo per ciclo.
 
 ## Verifica
-`tests/index.html` esegue 30 controlli: invarianti della pipeline (ROB/RS, retire in ordine, niente
+`tests/index.html` esegue 33 controlli: invarianti della pipeline (ROB/RS, retire in ordine, niente
 istruzioni speculative ritirate, conservazione), coerenza col carico (mix, hit rate, salti sbagliati),
-fisica del tempo (latenza RAM costante in ns, muro della memoria, propagazione dei segnali),
+fisica del tempo (latenza RAM costante in ns, muro della memoria, frequenza massima dal percorso critico,
+nessun trasferimento più veloce del suo tempo fisico, niente guadagno oltre la frequenza massima),
 potenza plausibile, determinismo.
 
 ## Struttura

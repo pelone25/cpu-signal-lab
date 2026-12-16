@@ -75,18 +75,23 @@
     assert(v[4] < v[0] * 0.5, 'a 10 GHz l\'IPC dovrebbe essere meno della metà che a 0.5 GHz');
     return fs.map((f, i) => `${f} GHz: ${v[i].toFixed(2)}`).join(' · ');
   });
-  test('Benchmark tutto in cache: IPC quasi indipendente dalla frequenza', () => {
-    const a = ipc(run('bench', 0.5)), b = ipc(run('bench', 10));
-    assert(b > a * 0.75, `IPC crolla da ${a.toFixed(2)} a ${b.toFixed(2)}`);
-    return `0.5 GHz: ${a.toFixed(2)} · 10 GHz: ${b.toFixed(2)}`;
+  test('Fino alla frequenza del percorso critico il benchmark (tutto in cache) scala con i GHz', () => {
+    const a = ipc(run('bench', 0.5)), b = ipc(run('bench', 1.1));
+    assert(b > a * 0.9, `IPC crolla da ${a.toFixed(2)} a ${b.toFixed(2)}`);
+    return `IPC 0.5 GHz: ${a.toFixed(2)} · 1.1 GHz: ${b.toFixed(2)} → ${(a * 500).toFixed(0)} → ${(b * 1100).toFixed(0)} MIPS`;
   });
-  test('Prestazioni assolute (MIPS) crescono sempre con la frequenza, ma meno che proporzionalmente se si manca la cache', () => {
-    const m1 = ipc(run('numeric', 1)) * 1, m10 = ipc(run('numeric', 10)) * 10;
-    assert(m10 > m1, 'a 10 GHz più lento che a 1 GHz?');
-    assert(m10 < m1 * 7, `speedup troppo alto (${(m10 / m1).toFixed(1)}×) per un carico memory-bound`);
-    return `numeric: 1 GHz ${(m1 * 1000).toFixed(0)} MIPS → 10 GHz ${(m10 * 1000).toFixed(0)} MIPS (×${(m10 / m1).toFixed(1)})`;
+  test('Oltre il percorso critico più GHz NON danno più velocità (gli stadi diventano multiciclo)', () => {
+    const out = [];
+    for (const wl of ['bench', 'highload', 'numeric']) {
+      const ref = ipc(run(wl, 1.1)) * 1.1;
+      for (const f of [1.5, 2, 3, 5, 10]) {
+        const m = ipc(run(wl, f)) * f;
+        assert(m < ref * 1.1, `${wl} a ${f} GHz: ${(m * 1000).toFixed(0)} MIPS > ${(ref * 1000).toFixed(0)} MIPS di 1.1 GHz`);
+      }
+      out.push(`${wl}: 1.1 GHz ${(ref * 1000).toFixed(0)} → 10 GHz ${(ipc(run(wl, 10)) * 10000).toFixed(0)} MIPS`);
+    }
+    return out.join(' · ');
   });
-
   // ---- confronti tra carichi
   test('Ordinamento plausibile: benchmark ha l\'IPC più alto, IDLE il più basso', () => {
     const v = {};
@@ -110,11 +115,12 @@
     for (const wl of ['image', 'numeric', 'bench']) assert(run(wl).stats.agpLines === 0, wl + ' usa AGP');
     return `linee AGP ${g.agpLines}, comandi ${g.gpuCmds}, frame ${g.gpuFrames}`;
   });
-  test('Gaming a 10 GHz: la GPU diventa il collo di bottiglia', () => {
-    const lo = run('gaming', 1).stats, hi = run('gaming', 10).stats;
-    const ulo = lo.gpuBusy / lo.cycles, uhi = Math.min(1, hi.gpuBusy / hi.cycles);
-    assert(uhi > ulo, 'utilizzo GPU non aumenta');
-    return `GPU occupata: 1 GHz ${(100 * ulo).toFixed(0)}% → 10 GHz ${(100 * uhi).toFixed(0)}%, CPU bloccata dalla GPU ${(100 * hi.gpuStallCycles / hi.cycles).toFixed(1)}%`;
+  test('Gaming: più GHz (fino al percorso critico) = più comandi alla GPU; oltre, la GPU non riceve di più', () => {
+    const u = (f) => run('gaming', f).stats.gpuCmds / (run('gaming', f).stats.cycles / f);
+    const a = u(0.5), b = u(1.1), c = u(10);
+    assert(b > a, 'comandi/ns non aumentano da 0.5 a 1.1 GHz');
+    assert(c < b * 1.25, 'a 10 GHz la CPU manda molti più comandi che a 1.1 GHz?');
+    return `comandi GPU per µs: 0.5 GHz ${(a * 1000).toFixed(1)} · 1.1 GHz ${(b * 1000).toFixed(1)} · 10 GHz ${(c * 1000).toFixed(1)}`;
   });
   test('Il bus FSB non viene mai usato oltre il 100%', () => {
     const out = [];
@@ -146,30 +152,52 @@
 
   // ---- fisica dei fili sul die
   const FP = DIE_FLOORPLANS.p6_1999, ST = SignalTiming;
-  const busNs = (name) => { const b = FP.buses[name]; if (!b) return ST.OFFCHIP_NS; let l = 0; for (let i = 1; i < b.pts.length; i++) l += Math.hypot(b.pts[i][0] - b.pts[i - 1][0], b.pts[i][1] - b.pts[i - 1][1]); return l * ST.NS_PER_UM; };
+  const busNs = (name) => { const b = FP.buses[name]; if (!b) return ST.OFFCHIP_NS; return ST.wireNs(FP, name); };
   const pathNs = (path) => path.reduce((a, s) => a + busNs(s.replace(/^-/, '')), 0);
-  function lateCount(f) {
+  // ogni trasferimento sul die deve durare almeno quanto il suo tempo fisico (logica + filo)
+  function physicsCheck(f) {
     const s = new Sim(CPU, WL.bench, { freqGHz: f, seed: 5 });
-    let late = 0, total = 0;
+    let bad = 0, total = 0, multi = 0;
     for (let i = 0; i < 3000; i++) {
       s.step();
-      for (const p of s.packets) if (p.t0 === s.now - 1 && p.t1 - p.t0 <= 2.01 && p.path.every((x) => FP.buses[x.replace(/^-/, '')])) {
+      for (const p of s.packets) if (p.t0 === s.now - 1 && p.path.length === 1 && FP.buses[p.path[0].replace(/^-/, '')]) {
         total++;
-        if (p.t0 / f + pathNs(p.path) > p.t1 / f) late++;
+        const need = ST.busStageNs(CPU, FP, p.path[0]);
+        if ((p.t1 - p.t0) / f + 1e-9 < need) bad++;
+        if (p.k > 1) multi++;
       }
     }
-    return { late, total };
+    return { bad, total, multi };
   }
-  test('Velocità di propagazione fissa: alla frequenza reale (≤ 1.13 GHz) ogni segnale arriva entro il ciclo', () => {
-    const r = lateCount(1.0);
-    assert(r.total > 1000 && r.late === 0, `${r.late} segnali in ritardo su ${r.total}`);
-    const die = Math.hypot(FP.w, FP.h) * ST.NS_PER_UM;
-    return `${r.total} trasferimenti, 0 in ritardo · attraversare la diagonale del die: ${(die * 1000).toFixed(0)} ps`;
+  test('Frequenza massima dal percorso critico ≈ massimo reale di questa famiglia (1.13 GHz)', () => {
+    const fm = ST.fmaxGHz(CPU, FP), c = ST.stages(CPU, FP)[0];
+    assert(fm > 1.0 && fm < 1.3, 'fmax ' + fm.toFixed(2));
+    return `percorso critico: ${c.name}, ${(c.ns * 1000).toFixed(0)} ps → ${fm.toFixed(2)} GHz`;
   });
-  test('A 10 GHz i fili lunghi non fanno in tempo (violazioni di timing)', () => {
-    const r = lateCount(10);
-    assert(r.late > 0, 'nessuna violazione a 10 GHz?');
-    return `${r.late} su ${r.total} trasferimenti arrivano dopo il fronte successivo (${(100 * r.late / r.total).toFixed(0)}%)`;
+  test('Alla frequenza reale (1 GHz) ogni segnale arriva entro il ciclo: nessuno stadio multiciclo', () => {
+    const r = physicsCheck(1.0);
+    assert(r.total > 1000 && r.bad === 0 && r.multi === 0, `${r.bad} troppo veloci, ${r.multi} multiciclo su ${r.total}`);
+    const die = Math.hypot(FP.w, FP.h) * ST.NS_PER_UM;
+    return `${r.total} trasferimenti, tutti in 1 ciclo · attraversare la diagonale del die: ${(die * 1000).toFixed(0)} ps`;
+  });
+  for (const f of [2, 10]) {
+    test(`A ${f} GHz nessun segnale arriva "per magia": ogni trasferimento dura almeno il suo tempo fisico`, () => {
+      const r = physicsCheck(f);
+      assert(r.total > 300 && r.bad === 0, `${r.bad} trasferimenti più veloci della fisica su ${r.total}`);
+      assert(r.multi > 0, 'nessuno stadio multiciclo?');
+      return `${r.multi} su ${r.total} trasferimenti richiedono più cicli (${(100 * r.multi / r.total).toFixed(0)}%), 0 più veloci del filo`;
+    });
+  }
+  test('La latenza in ns di una ALU non scende sotto il suo tempo fisico al salire dei GHz', () => {
+    const out = [];
+    for (const f of [1, 2, 5, 10]) {
+      const s = new Sim(CPU, WL.bench, { freqGHz: f, visual: false });
+      const ns = (s.K('rs_ALU0') + CPU.lat.int * s.U('ALU0') + s.K('ALU0_rob') - 1) / f;
+      const ref = 2 / 1.13;   // 2 cicli alla frequenza di progetto
+      assert(ns >= ref * 0.85, `${f} GHz: ${ns.toFixed(2)} ns, più veloce di quanto il circuito permetta (${ref.toFixed(2)} ns)`);
+      out.push(`${f} GHz: ${(ns * f).toFixed(0)} cicli = ${ns.toFixed(2)} ns`);
+    }
+    return 'dispatch + ADD + writeback · ' + out.join(' · ');
   });
 
   function avgAlpha(s) { return s.trace.reduce((a, x) => a + x.alpha, 0) / s.trace.length; }

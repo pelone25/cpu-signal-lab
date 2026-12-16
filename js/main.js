@@ -2,7 +2,7 @@
 (function () {
   'use strict';
 
-  const FREQS = [0.1, 0.2, 0.3, 0.5, 0.733, 1, 1.5, 2, 3, 4, 5, 6, 7, 8, 9, 10];   // GHz
+  const FREQS = [0.1, 0.2, 0.3, 0.5, 0.733, 1, 1.13, 1.2, 1.5, 2, 3, 4, 5, 6, 7, 8, 9, 10];   // GHz
   // ns simulati per secondo reale (0.01 = 10 picosecondi al secondo: si vede il segnale correre sul filo)
   const SLOWMO = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200];
   const FUTURE = [
@@ -106,6 +106,9 @@
       d.innerHTML = `<i style="background:${RenderColors.KIND[k]}"></i>${RenderColors.KIND_LABEL[k]}`;
       lg.appendChild(d);
     }
+    const dm = document.createElement('div');
+    dm.innerHTML = `<i style="background:${RenderColors.MULTI}"></i>stadio multiciclo: il segnale non sta in un ciclo, il chip lo aspetta`;
+    lg.appendChild(dm);
 
     // eventi mouse della vista schema (la vista die gestisce i suoi)
     cv.addEventListener('mousemove', (e) => {
@@ -134,23 +137,24 @@
     const f = FREQS[state.fi], k = SLOWMO[state.si], cpu = sim.cpu;
     $('fVal').textContent = `${fmtF(f)} GHz`;
     const re = $('realism');
-    const dieNs = (cpu.processNm === 180 ? 10.4 : 10) * 1000 * SignalTiming.NS_PER_UM;
-    if (f <= cpu.maxRealGHz) {
+    const fp = DIE_FLOORPLANS[cpu.id], stg = SignalTiming.stages(cpu, fp), crit = stg[0];
+    const fmax = 1 / crit.ns, nSlow = stg.filter((x) => x.ns * f > 1 + 1e-9).length;
+    if (f <= fmax) {
       re.className = 'badge ok';
       re.textContent = f < cpu.nominalGHz * 0.5
         ? '✓ Realistico (più lento delle versioni in commercio)'
-        : `✓ Realistico: questa famiglia è arrivata a ${cpu.maxRealGHz} GHz`;
-    } else if (f <= 1.5) {
-      re.className = 'badge warn';
-      re.textContent = '⚠ Overclock estremo: serve tensione alta e raffreddamento speciale';
+        : `✓ Ogni stadio sta in un ciclo. Percorso critico: ${crit.name} (${(crit.ns * 1000).toFixed(0)} ps) → max ${fmtF(fmax)} GHz; in produzione ${cpu.maxRealGHz} GHz`;
     } else {
-      re.className = 'badge bad';
-      re.textContent = `⛔ Impossibile a ${cpu.processNm} nm: un ciclo dura ${(1 / f * 1000).toFixed(0)} ps ma attraversare il die richiede ~${(dieNs * 1000).toFixed(0)} ps (i segnali lunghi arrivano in ritardo, in rosso). E un miss in RAM costa ${Math.round(cpu.mem.latencyNs * f)} cicli.`;
+      re.className = f <= fmax * 1.4 ? 'badge warn' : 'badge bad';
+      const eff = 1 / Math.max(...stg.map((x) => Math.ceil(x.ns * f - 1e-9) / f));
+      re.textContent = `⏳ Un ciclo dura ${(1000 / f).toFixed(0)} ps: ${nSlow} stadi su ${stg.length} non ci stanno e diventano multiciclo (in arancione). ` +
+        `Il percorso critico (${(crit.ns * 1000).toFixed(0)} ps) prende ${Math.ceil(crit.ns * f - 1e-9)} cicli: il chip va come a ~${fmtF(eff)} GHz. ` +
+        `Un miss in RAM costa ${Math.round(cpu.mem.latencyNs * f)} cicli.`;
     }
     $('sVal').textContent = k < 1 ? `1 s = ${(k * 1000).toFixed(0)} ps` : `1 s = ${k} ns`;
     const slow = 1e9 / k;
     const c = cps();
-    $('sInfo').textContent = `${c < 1 ? 'un ciclo ogni ' + (1 / c).toFixed(1) + ' s' : c.toFixed(c < 10 ? 1 : 0) + ' cicli al secondo'} · rallentato ${slow.toExponential(0).replace('e+', '×10^')} volte · i segnali viaggiano sempre a ~80 ps/mm`;
+    $('sInfo').textContent = `${c < 1 ? 'un ciclo ogni ' + (1 / c).toFixed(1) + ' s' : c.toFixed(c < 10 ? 1 : 0) + ' cicli al secondo'} · rallentato ${slow.toExponential(0).replace('e+', '×10^')} volte · i segnali viaggiano sempre a ~80 ps/mm; una porta logica (FO4) impiega ~${Math.round(cpu.timing.fo4Ns * 1000)} ps`;
   }
 
   function togglePlay() {
@@ -181,6 +185,7 @@
       ['IPC (istruzioni per ciclo)', ipc.toFixed(2) + ` / max ${cpu.retireWidth}`],
       ['IPC ultimi 256 cicli', sim.windowIPC().toFixed(2)],
       ['Velocità equivalente', (ipc * f * 1000).toFixed(0) + ' MIPS'],
+      ['Trasferimenti multiciclo', pct(s.multiHops, s.hops)],
       ['h', 'Memoria'],
       ['Hit L1 istruzioni', pct(s.l1iAcc - s.l1iMiss, s.l1iAcc)],
       ['Hit L1 dati', pct(s.l1dHit, s.l1dAcc)],
