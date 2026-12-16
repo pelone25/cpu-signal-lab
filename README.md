@@ -1,0 +1,69 @@
+# CPU Signal Lab
+
+Visualizzazione interattiva di **cosa succede fisicamente dentro una CPU**, al rallentatore:
+il die zoomabile dalla vista d'insieme fino al singolo transistor, con i segnali che
+corrono sui fili lasciando una scia, guidati da un simulatore ciclo per ciclo.
+
+Si apre `index.html` in un browser (meglio servito in locale, ad es. `python -m http.server`).
+Nessuna dipendenza esterna, nessun build.
+
+## Passo 1 — CPU classe P6 (~1999)
+
+x86 superscalare out-of-order, 1 core, 180 nm, ~28 M transistor, L1 16+16 KB, L2 256 KB on-die,
+FSB 133 MHz, RAM SDRAM PC133, scheda video AGP.
+
+### Due viste
+- **Die fisico**: planimetria del chip con zoom semantico
+  - lontano: le sezioni (cache, decoder, ROB, FPU...) con i loro titoli
+  - medio: banchi delle cache, righe di standard cell, nomi delle sottosezioni
+  - vicino: celle (NAND2, DFF, SRAM 6T...) con polisilicio, diffusioni P/N, contatti, metal 1-3
+  - vicinissimo: etichette dei singoli transistor (PMOS/NMOS, wordline, bitline...)
+  - bus globali come fasci di fili reali (es. 256 fili L2→L1): i bit a 1 si accendono
+  - albero del clock (H-tree) con i fronti che si propagano dal PLL
+  - strati attivabili/disattivabili come in un editor di layout
+- **Schema**: vista a blocchi con scheda madre, RAM, GPU, oscilloscopio logico
+
+### Controlli
+- 6 carichi di lavoro: IDLE, carico elevato, elaborazione immagini, simulazione numerica, gaming, benchmark
+- frequenza 0.1–10 GHz (con indicatore di realismo: oltre ~1.1 GHz questo chip non esisteva)
+- rallentatore espresso in tempo fisico: "1 secondo reale = X ns (o ps) di CPU"
+
+### Fisica rispettata
+- La **velocità di propagazione dei segnali è fissa** (~80 ps/mm, filo globale con ripetitori a 180 nm)
+  e non dipende dal clock: abbassando i GHz i fronti arrivano solo più di rado. A frequenze troppo alte
+  i segnali sui fili lunghi arrivano dopo il fronte successivo e sono mostrati in **rosso**
+  (violazione di timing): è il limite fisico della frequenza.
+- La latenza di RAM/FSB/GPU è in **nanosecondi**: più GHz = più cicli di attesa (muro della memoria).
+- Potenza ∝ C·V²·f con la tensione che deve salire con la frequenza; temperatura a regime.
+
+### Cosa è reale e cosa è generato
+Il layout transistor per transistor di una CPU x86 commerciale non è pubblico. La **planimetria**
+ricalca le foto del die dell'epoca; il **contenuto** di ogni sezione è generato proceduralmente con
+strutture fisicamente corrette per il nodo 180 nm (cella SRAM 6T ≈ 2.6 × 2.15 µm, standard cell alte
+5 µm, gate da 0.18 µm, passo dei gate 0.64 µm). Il programma eseguito è statistico (mix di istruzioni,
+hit rate, salti), la macchina è simulata ciclo per ciclo.
+
+## Verifica
+`tests/index.html` esegue 30 controlli: invarianti della pipeline (ROB/RS, retire in ordine, niente
+istruzioni speculative ritirate, conservazione), coerenza col carico (mix, hit rate, salti sbagliati),
+fisica del tempo (latenza RAM costante in ns, muro della memoria, propagazione dei segnali),
+potenza plausibile, determinismo.
+
+## Struttura
+```
+index.html, css/          interfaccia
+js/sim.js                 motore ciclo per ciclo
+js/timing.js              tempo fisico dei segnali sui fili
+js/cpus/                  parametri di ogni CPU
+js/workloads.js           carichi di lavoro
+js/die/                   planimetria fisica, geometria delle celle, renderer zoomabile
+js/layouts/, render.js    vista schema
+tests/                    test nel browser
+```
+
+## Roadmap
+1. ✅ ~1999 · classe P6, 1 core, L2 on-die
+2. ~2004 · pipeline lunghissima, alte frequenze, controller RAM integrato
+3. ~2006 · dual-core con L2 condivisa
+4. ~2011 · quad-core + GPU integrata, ring bus
+5. ~2023 · core ibridi P/E, chiplet

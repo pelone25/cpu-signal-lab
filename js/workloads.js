@@ -1,0 +1,62 @@
+/*
+ * Carichi di lavoro. Descrivono il PROGRAMMA, non la CPU:
+ *  - mix: frazione di istruzioni per tipo (somma = 1)
+ *  - l1iMiss / l1dMiss: miss rate misurato con cache da 16 KB
+ *  - l2Miss: miss rate locale dell'L2 misurato con L2 da 256 KB
+ *    (per CPU con cache diverse si scala con la regola empirica miss ∝ 1/√dimensione)
+ *  - mispredict: frazione di salti predetti male con un predittore di riferimento
+ *  - depProb / depDist: probabilità che un'istruzione dipenda da una delle ultime depDist
+ *  - agpFrac: frazione degli store diretti alla scheda video (write-combining)
+ *  - dmaPerUs: trasferimenti DMA disco→RAM per microsecondo (compresso per la visualizzazione)
+ *  - haltNs: durata di ogni HLT (nella realtà ~1 ms; qui compresso a centinaia di ns)
+ */
+window.WORKLOADS = {
+  idle: {
+    name: 'IDLE', icon: '💤',
+    desc: 'Sistema operativo inattivo. Il core esegue HLT e si addormenta (clock gating) finché il timer del southbridge non manda un interrupt: allora esegue un breve gestore e torna a dormire. Tempi di sonno compressi per renderli visibili.',
+    mix: { int: 0.40, branch: 0.20, load: 0.25, store: 0.12, fp: 0, simd: 0, hlt: 0.03 },
+    fpSplit: [0.5, 0.45, 0.05],
+    l1iMiss: 0.04, l1dMiss: 0.10, l2Miss: 0.30, mispredict: 0.10,
+    depProb: 0.5, depDist: 4, agpFrac: 0, dmaPerUs: 0.05, haltNs: 400,
+  },
+  highload: {
+    name: 'Carico elevato', icon: '🔥',
+    desc: 'Codice intero "generico" (compilazione, server, database): tanti salti difficili da prevedere e accessi sparsi alla memoria. È il caso tipico in cui la CPU spreca molti cicli in attesa.',
+    mix: { int: 0.40, branch: 0.18, load: 0.26, store: 0.12, fp: 0.02, simd: 0.02, hlt: 0 },
+    fpSplit: [0.5, 0.45, 0.05],
+    l1iMiss: 0.03, l1dMiss: 0.06, l2Miss: 0.20, mispredict: 0.08,
+    depProb: 0.55, depDist: 5, agpFrac: 0, dmaPerUs: 0.3, haltNs: 0,
+  },
+  image: {
+    name: 'Elaborazione immagini', icon: '🖼️',
+    desc: 'Filtri su immagini grandi con istruzioni SIMD (MMX/SSE): molti pixel per istruzione, cicli semplici e prevedibili, ma l\'immagine non sta in cache e i dati arrivano in streaming dalla RAM.',
+    mix: { int: 0.14, branch: 0.05, load: 0.30, store: 0.14, fp: 0.02, simd: 0.35, hlt: 0 },
+    fpSplit: [0.5, 0.45, 0.05],
+    l1iMiss: 0.002, l1dMiss: 0.12, l2Miss: 0.60, mispredict: 0.02,
+    depProb: 0.35, depDist: 6, agpFrac: 0, dmaPerUs: 1.0, haltNs: 0,
+  },
+  numeric: {
+    name: 'Simulazione numerica', icon: '🧮',
+    desc: 'Calcolo scientifico in virgola mobile (x87): catene di FADD/FMUL dipendenti e qualche FDIV lenta. Salti quasi perfettamente prevedibili, ma matrici grandi che mancano spesso la cache.',
+    mix: { int: 0.12, branch: 0.07, load: 0.30, store: 0.11, fp: 0.40, simd: 0, hlt: 0 },
+    fpSplit: [0.5, 0.45, 0.05],
+    l1iMiss: 0.001, l1dMiss: 0.08, l2Miss: 0.45, mispredict: 0.015,
+    depProb: 0.7, depDist: 3, agpFrac: 0, dmaPerUs: 0, haltNs: 0,
+  },
+  gaming: {
+    name: 'Gaming', icon: '🎮',
+    desc: 'Un gioco 3D: logica e fisica sulla CPU, poi i comandi di disegno vengono scritti verso la scheda video via AGP (write-combining). Se la CPU è veloce, il collo di bottiglia diventa la GPU.',
+    mix: { int: 0.36, branch: 0.14, load: 0.24, store: 0.12, fp: 0.10, simd: 0.04, hlt: 0 },
+    fpSplit: [0.5, 0.45, 0.05],
+    l1iMiss: 0.02, l1dMiss: 0.06, l2Miss: 0.25, mispredict: 0.07,
+    depProb: 0.5, depDist: 4, agpFrac: 0.30, dmaPerUs: 0.5, haltNs: 0,
+  },
+  bench: {
+    name: 'Benchmark', icon: '🏁',
+    desc: 'Benchmark sintetico tipo Dhrystone: codice e dati stanno interamente nella L1, i salti sono prevedibili e le dipendenze poche. Mostra il massimo che il core può fare (IPC vicino al limite).',
+    mix: { int: 0.50, branch: 0.16, load: 0.20, store: 0.10, fp: 0.02, simd: 0.02, hlt: 0 },
+    fpSplit: [0.5, 0.45, 0.05],
+    l1iMiss: 0.0005, l1dMiss: 0.005, l2Miss: 0.05, mispredict: 0.02,
+    depProb: 0.3, depDist: 8, agpFrac: 0, dmaPerUs: 0, haltNs: 0,
+  },
+};

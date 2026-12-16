@@ -1,0 +1,255 @@
+/* Collega simulatore, le due viste (die fisico / schema) e l'interfaccia. */
+(function () {
+  'use strict';
+
+  const FREQS = [0.1, 0.2, 0.3, 0.5, 0.733, 1, 1.5, 2, 3, 4, 5, 6, 7, 8, 9, 10];   // GHz
+  // ns simulati per secondo reale (0.01 = 10 picosecondi al secondo: si vede il segnale correre sul filo)
+  const SLOWMO = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200];
+  const FUTURE = [
+    'Passo 2 · ~2004 · pipeline lunghissima, controller RAM integrato',
+    'Passo 3 · ~2006 · dual-core con L2 condivisa',
+    'Passo 4 · ~2011 · quad-core + GPU integrata, ring bus',
+    'Passo 5 · ~2023 · core ibridi P/E, chiplet',
+  ];
+
+  const $ = (id) => document.getElementById(id);
+  const state = { cpuId: 'p6_1999', wl: 'gaming', fi: 5, si: 4, playing: true, acc: 0, stepAnim: false, view: 'die' };
+
+  let sim, R, D;
+  const cv = $('cv');
+  const cur = () => (state.view === 'die' ? D : R);
+
+  function cps() { return FREQS[state.fi] * SLOWMO[state.si]; } // cicli al secondo reale
+
+  function build() {
+    const cpu = CPU_MODELS[state.cpuId];
+    sim = new Sim(cpu, WORKLOADS[state.wl], { freqGHz: FREQS[state.fi], seed: (Math.random() * 1e9) | 0 });
+    if (!R) {
+      R = new Renderer(cv, CPU_LAYOUTS[state.cpuId]);
+      D = new DieRenderer(cv, DIE_FLOORPLANS[state.cpuId]);
+      D.onSelect = () => updateInfo();
+    } else { R.setLayout(CPU_LAYOUTS[state.cpuId]); D.setFloorplan(DIE_FLOORPLANS[state.cpuId]); }
+    R.glow = {}; D.glow = {};
+    state.acc = 0;
+    $('cpuDesc').textContent = `${cpu.longName} · ${cpu.transistorsM} M transistor · ${cpu.era}`;
+  }
+
+  function setView(v) {
+    state.view = v;
+    D.active = v === 'die';
+    for (const b of $('viewBtns').children) b.classList.toggle('on', b.dataset.v === v);
+    $('dieTools').style.display = v === 'die' ? '' : 'none';
+    cur().resize();
+    updateInfo();
+  }
+
+  // ---------- controlli ----------
+  function initUI() {
+    const sel = $('cpuSel');
+    for (const id in CPU_MODELS) sel.add(new Option(CPU_MODELS[id].name, id));
+    for (const f of FUTURE) { const o = new Option(f + ' (in arrivo)', ''); o.disabled = true; sel.add(o); }
+    sel.onchange = () => { state.cpuId = sel.value; build(); };
+
+    for (const b of $('viewBtns').children) b.onclick = () => setView(b.dataset.v);
+
+    const box = $('wlBtns');
+    for (const id in WORKLOADS) {
+      const w = WORKLOADS[id], b = document.createElement('button');
+      b.textContent = `${w.icon} ${w.name}`;
+      b.dataset.id = id;
+      b.onclick = () => { state.wl = id; sim.setWorkload(w); refreshWl(); };
+      box.appendChild(b);
+    }
+    refreshWl();
+
+    const fr = $('fRange');
+    fr.min = 0; fr.max = FREQS.length - 1; fr.step = 1; fr.value = state.fi;
+    fr.oninput = () => { state.fi = +fr.value; sim.setFreq(FREQS[state.fi]); sim.resetStats(); refreshSpeed(); };
+    const sr = $('sRange');
+    sr.min = 0; sr.max = SLOWMO.length - 1; sr.step = 1; sr.value = state.si;
+    sr.oninput = () => { state.si = +sr.value; refreshSpeed(); };
+    refreshSpeed();
+
+    $('play').onclick = togglePlay;
+    $('step').onclick = stepOne;
+    $('reset').onclick = () => { build(); };
+    document.addEventListener('keydown', (e) => {
+      if (e.target.tagName === 'SELECT' || e.target.tagName === 'INPUT') return;
+      if (e.code === 'Space') { e.preventDefault(); togglePlay(); }
+      if (e.code === 'ArrowRight') { e.preventDefault(); stepOne(); }
+      if (state.view === 'die') {
+        if (e.key === '+' || e.key === '=') D.zoomBy(2);
+        if (e.key === '-') D.zoomBy(0.5);
+        if (e.key === '0') D.fit();
+      }
+    });
+
+    // strumenti della vista die
+    $('zFit').onclick = () => D.fit();
+    $('zIn').onclick = () => D.zoomBy(3);
+    $('zOut').onclick = () => D.zoomBy(1 / 3);
+    $('zCell').onclick = () => D.zoomPreset(8);
+    $('zTr').onclick = () => D.zoomPreset(70);
+    const ly = $('layers');
+    const LAY = Object.assign({}, DieGeo.LAYER_NAMES, { bus: 'Bus globali (M4/M5)', pwr: 'Rete di alimentazione (M6)', clk: 'Albero del clock' });
+    for (const k in LAY) {
+      const l = document.createElement('label');
+      const sw = DieGeo.STYLE[k] || (k === 'bus' ? '#e1b955' : k === 'pwr' ? '#bebecd' : '#ffbe0b');
+      l.innerHTML = `<input type="checkbox" checked data-k="${k}"><i style="background:${sw}"></i>${LAY[k]}`;
+      l.querySelector('input').onchange = (e) => { D.layers[k] = e.target.checked; D.tiles = {}; };
+      ly.appendChild(l);
+    }
+
+    const lg = $('legend');
+    for (const k in RenderColors.KIND) {
+      const d = document.createElement('div');
+      d.innerHTML = `<i style="background:${RenderColors.KIND[k]}"></i>${RenderColors.KIND_LABEL[k]}`;
+      lg.appendChild(d);
+    }
+
+    // eventi mouse della vista schema (la vista die gestisce i suoi)
+    cv.addEventListener('mousemove', (e) => {
+      if (state.view !== 'schema') return;
+      const r = cv.getBoundingClientRect();
+      R.hover = R.blockAt(e.clientX - r.left, e.clientY - r.top);
+      cv.style.cursor = R.hover ? 'pointer' : 'crosshair';
+    });
+    cv.addEventListener('mouseleave', () => { R.hover = null; });
+    cv.addEventListener('click', (e) => {
+      if (state.view !== 'schema') return;
+      const r = cv.getBoundingClientRect();
+      const b = R.blockAt(e.clientX - r.left, e.clientY - r.top);
+      R.selected = b ? b.id : null;
+      updateInfo();
+    });
+    window.addEventListener('resize', () => cur().resize());
+  }
+
+  function refreshWl() {
+    for (const b of $('wlBtns').children) b.classList.toggle('on', b.dataset.id === state.wl);
+    $('wlDesc').textContent = WORKLOADS[state.wl].desc;
+  }
+
+  function refreshSpeed() {
+    const f = FREQS[state.fi], k = SLOWMO[state.si], cpu = sim.cpu;
+    $('fVal').textContent = `${fmtF(f)} GHz`;
+    const re = $('realism');
+    const dieNs = (cpu.processNm === 180 ? 10.4 : 10) * 1000 * SignalTiming.NS_PER_UM;
+    if (f <= cpu.maxRealGHz) {
+      re.className = 'badge ok';
+      re.textContent = f < cpu.nominalGHz * 0.5
+        ? '✓ Realistico (più lento delle versioni in commercio)'
+        : `✓ Realistico: questa famiglia è arrivata a ${cpu.maxRealGHz} GHz`;
+    } else if (f <= 1.5) {
+      re.className = 'badge warn';
+      re.textContent = '⚠ Overclock estremo: serve tensione alta e raffreddamento speciale';
+    } else {
+      re.className = 'badge bad';
+      re.textContent = `⛔ Impossibile a ${cpu.processNm} nm: un ciclo dura ${(1 / f * 1000).toFixed(0)} ps ma attraversare il die richiede ~${(dieNs * 1000).toFixed(0)} ps (i segnali lunghi arrivano in ritardo, in rosso). E un miss in RAM costa ${Math.round(cpu.mem.latencyNs * f)} cicli.`;
+    }
+    $('sVal').textContent = k < 1 ? `1 s = ${(k * 1000).toFixed(0)} ps` : `1 s = ${k} ns`;
+    const slow = 1e9 / k;
+    const c = cps();
+    $('sInfo').textContent = `${c < 1 ? 'un ciclo ogni ' + (1 / c).toFixed(1) + ' s' : c.toFixed(c < 10 ? 1 : 0) + ' cicli al secondo'} · rallentato ${slow.toExponential(0).replace('e+', '×10^')} volte · i segnali viaggiano sempre a ~80 ps/mm`;
+  }
+
+  function togglePlay() {
+    state.playing = !state.playing;
+    state.stepAnim = false;
+    $('play').textContent = state.playing ? '⏸ Pausa' : '▶ Avvia';
+  }
+
+  function stepOne() {
+    if (state.playing) togglePlay();
+    sim.step();
+    R.absorb(sim.act); D.absorb(sim.act);
+    state.acc = 0;
+    state.stepAnim = true;
+  }
+
+  // ---------- statistiche ----------
+  const pct = (a, b) => (b ? (100 * a / b).toFixed(1) + '%' : '—');
+  function updateStats() {
+    const s = sim.stats, f = sim.freq, cpu = sim.cpu;
+    const ipc = s.cycles ? s.retired / s.cycles : 0;
+    const ram = s.loadLat.RAM;
+    const ramCyc = ram[1] ? ram[0] / ram[1] : cpu.mem.latencyNs * f + cpu.l1d.lat + cpu.l2.lat + 3;
+    const pw = R.ui.pw;
+    const rows = [
+      ['h', 'Prestazioni'],
+      ['Cicli simulati', s.cycles.toLocaleString('it-IT') + ` (${(s.cycles / f).toFixed(1)} ns)`],
+      ['IPC (istruzioni per ciclo)', ipc.toFixed(2) + ` / max ${cpu.retireWidth}`],
+      ['IPC ultimi 256 cicli', sim.windowIPC().toFixed(2)],
+      ['Velocità equivalente', (ipc * f * 1000).toFixed(0) + ' MIPS'],
+      ['h', 'Memoria'],
+      ['Hit L1 istruzioni', pct(s.l1iAcc - s.l1iMiss, s.l1iAcc)],
+      ['Hit L1 dati', pct(s.l1dHit, s.l1dAcc)],
+      ['Hit L2', pct(s.l2Hit, s.l2Acc)],
+      ['Miss RAM: attesa', `${ramCyc.toFixed(0)} cicli = ${(ramCyc / f).toFixed(0)} ns`],
+      ['FSB utilizzato', pct(Math.min(s.fsbBusy, s.cycles), s.cycles)],
+      ['h', 'Salti'],
+      ['Salti predetti male', pct(s.mispredicts, s.branches)],
+      ['µop buttate (flush)', s.flushed.toLocaleString('it-IT')],
+    ];
+    if (s.gpuCmds || state.wl === 'gaming') {
+      rows.push(['h', 'Scheda video'], ['GPU occupata', pct(Math.min(s.gpuBusy, s.cycles), s.cycles)], ['Comandi / frame', `${s.gpuCmds} / ${s.gpuFrames}`]);
+      if (s.gpuStallCycles) rows.push(['CPU bloccata dalla GPU', pct(s.gpuStallCycles, s.cycles)]);
+    }
+    if (pw) rows.push(['h', 'Energia (a regime)'], ['Tensione richiesta', pw.V.toFixed(2) + ' V'], ['Potenza', pw.P > 9999 ? '> 9999 W' : pw.P.toFixed(1) + ' W'], ['Temperatura', pw.T > 9999 ? '> 9999 °C' : pw.T.toFixed(0) + ' °C']);
+    $('stats').innerHTML = rows.map(([a, b]) => (a === 'h' ? `<span class="h">${b}</span>` : `<span>${a}</span><span>${b}</span>`)).join('');
+
+    const useful = s.cycles - s.haltCycles - s.stallFrontend - s.stallMemory - s.stallExec;
+    const parts = [
+      ['ritira istruzioni', '#2dc653', useful],
+      ['aspetta memoria', '#ff4d6d', s.stallMemory],
+      ['front-end vuoto (miss I$ / salto sbagliato)', '#3a86ff', s.stallFrontend],
+      ['aspetta calcoli/dipendenze', '#fb8500', s.stallExec],
+      ['HLT (dorme)', '#f72585', s.haltCycles],
+    ];
+    $('stallBar').innerHTML = parts.map(([n, c, v]) => `<div title="${n}: ${pct(v, s.cycles)}" style="width:${s.cycles ? 100 * v / s.cycles : 0}%;background:${c}"></div>`).join('');
+    $('stallLegend').innerHTML = parts.map(([n, c, v]) => `<span><i style="background:${c}"></i>${n} ${pct(v, s.cycles)}</span>`).join('');
+    updateInfo();
+  }
+
+  function updateInfo() {
+    const V = cur();
+    const h = V.selected ? { id: V.selected } : V.hover;
+    if (!h || !h.id) return;
+    if (h.id === 'PAD') { $('info').innerHTML = '<b style="color:#fff">Pad di I/O</b><br>Piazzole metalliche sul bordo del die: qui il chip è collegato al package (e da lì ai pin del socket). Accanto a ogni pad ci sono diodi di protezione ESD.'; return; }
+    const b = V.by[h.id];
+    if (!b) return;
+    let html = `<b style="color:#fff">${b.label}</b><br>${BLOCK_INFO[h.id] || ''}`;
+    const reg = state.view === 'die' && V.hover && V.hover.id === h.id ? V.hover.region : null;
+    if (reg) html += `<br><br><b style="color:#cfe">${reg.label}</b><br>${DieRenderer.KIND_INFO[reg.kind] || ''}`;
+    $('info').innerHTML = html;
+  }
+
+  // ---------- ciclo di animazione ----------
+  let last = performance.now(), lastStats = 0;
+  function frame(t) {
+    const dt = Math.min(0.1, (t - last) / 1000);
+    last = t;
+    if (state.playing) {
+      state.acc += dt * cps();
+      let n = 0;
+      while (state.acc >= 1 && n < 5000) { sim.step(); R.absorb(sim.act); D.absorb(sim.act); state.acc -= 1; n++; }
+      if (state.acc > 1) state.acc = 0.999;
+    } else if (state.stepAnim) {
+      // il passo singolo avanza alla stessa velocità del rallentatore
+      state.acc = Math.min(0.999, state.acc + dt * Math.max(cps(), 0.5));
+      if (state.acc >= 0.999) state.stepAnim = false;
+    }
+    const T = sim.now - 1 + state.acc;
+    const pw = sim.power();
+    R.ui.T = T; R.ui.pw = pw; D.ui.pw = pw;
+    cur().draw(sim, T, state.playing ? cps() : 1);
+    if (t - lastStats > 250) { updateStats(); lastStats = t; }
+    requestAnimationFrame(frame);
+  }
+
+  build();
+  initUI();
+  setView('die');
+  requestAnimationFrame(frame);
+  window.__app = { get sim() { return sim; }, get R() { return R; }, get D() { return D; }, state };
+})();
