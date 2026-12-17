@@ -2,14 +2,12 @@
 (function () {
   'use strict';
 
-  const FREQS = [0.1, 0.2, 0.3, 0.5, 0.733, 1, 1.13, 1.2, 1.4, 1.5, 2, 2.8, 3, 3.4, 3.8, 4, 5, 6, 7, 8, 9, 10];   // GHz
+  const FREQS = [0.1, 0.2, 0.3, 0.5, 0.733, 1, 1.13, 1.2, 1.4, 1.5, 2, 2.8, 3, 3.4, 3.8, 4, 4.3, 5, 5.6, 6, 7, 8, 9, 10];   // GHz
   // ns simulati per secondo reale (0.01 = 10 picosecondi al secondo: si vede il segnale correre sul filo)
   const SLOWMO = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200];
   const FUTURE = [
-    'Passo 5 · ~2004 · x86 a 64 bit con controller RAM integrato',
-    'Passo 6 · ~2006 · dual-core con L2 condivisa',
-    'Passo 7 · ~2011 · quad-core + GPU integrata, ring bus',
-    'Passo 8 · ~2023 · core ibridi P/E, chiplet',
+    'Passo 6 · ~2004 · x86 a 64 bit con controller RAM integrato',
+    'Passo 7 · ~2021 · XuanTie C910 (RISC-V fuori ordine, progetto originale)',
   ];
 
   const $ = (id) => document.getElementById(id);
@@ -299,7 +297,56 @@
     updateInfo();
   }
 
+  function updateStatsZ5() {
+    const s = sim.stats, f = sim.freq, cpu = sim.cpu, pw = R.ui.pw || sim.power();
+    const cyc = Math.max(1, s.cycles), ipc = s.retired / cyc;
+    const nAct = sim.threads.filter((t) => t.st !== 'off').length;
+    const lat = (i) => (s.loadLat[i][1] ? s.loadLat[i][0] / s.loadLat[i][1] : 0);
+    const rows = [
+      ['h', 'Prestazioni (tutto il chip)'],
+      ['Cicli simulati', s.cycles.toLocaleString('it-IT') + ` (${(s.cycles / f).toFixed(1)} ns)`],
+      ['µop ritirate per ciclo', ipc.toFixed(2) + ` / max ${cpu.cores * cpu.retireWidth}`],
+      ['Per core', (ipc / cpu.cores).toFixed(2) + ` / max ${cpu.retireWidth}`],
+      ['Velocità equivalente', (ipc * f).toFixed(0) + ' miliardi di µop/s'],
+      ['Thread con lavoro', `${nAct} / ${cpu.cores * cpu.threadsPerCore}`],
+      ['Trasferimenti multiciclo', pct(s.multiHops, s.hops)],
+      ['h', 'Fuori ordine'],
+      ['Salti predetti male', pct(s.mispredicts, s.branches)],
+      ['Penalità media di un salto sbagliato', s.mpPenalty[1] ? (s.mpPenalty[0] / s.mpPenalty[1]).toFixed(0) + ' cicli' : '—'],
+      ['ROB più pieno (per thread)', `${s.maxRob} / ${cpu.robSize}`],
+      ['Miss dell\'op cache (decoder x86 acceso)', pct(s.ocMiss, s.dispatched / 6)],
+      ['h', 'Memoria (latenza di una load)'],
+      ['L1D 48 KB', `${pct(s.l1dHit, s.l1dAcc)} hit · ${lat(0).toFixed(0)} cicli`],
+      ['L2 1 MB', `${pct(s.l2Hit, s.l2Acc)} hit · ${lat(1).toFixed(0)} cicli`],
+      ['L3 96 MB per CCD', `${pct(s.l3Hit, s.l3Acc)} hit · ${lat(2).toFixed(0)} cicli`],
+      ['…di cui dalla cache 3D', pct(s.l3Stacked, s.l3Hit)],
+      ['RAM DDR5', s.loadLat[3][1] ? `${lat(3).toFixed(0)} cicli = ${(lat(3) / f).toFixed(0)} ns` : '—'],
+      ['Linee portate dal prefetcher', pct(s.prefetched, s.ramAcc)],
+      ['h', 'Infinity Fabric e DDR5'],
+      ['Banda RAM usata', `${sim.ramGBs().toFixed(1)} GB/s / ${(cpu.mem.channels * cpu.mem.mts * 8 / 1000).toFixed(1)}`],
+      ['Canali DDR5 occupati', s.umcBusy.map((x) => pct(Math.min(x, cyc), cyc)).join(' · ')],
+      ['Link GMI in lettura (CCD 0 · 1)', s.gmiRdBusy.map((x) => pct(Math.min(x, cyc), cyc)).join(' · ')],
+      ['Comandi GPU / DMA SSD / interrupt', `${s.gpuCmds} / ${s.nvme} / ${s.irqs}`],
+      ['h', 'Energia (a regime)'], ['Tensione richiesta', pw.V.toFixed(2) + ' V'], ['Potenza', pw.P > 9999 ? '> 9999 W' : pw.P.toFixed(1) + ' W'], ['Temperatura', pw.T > 9999 ? '> 9999 °C' : pw.T.toFixed(0) + ' °C'],
+    ];
+    $('stats').innerHTML = rows.map(([a, b]) => (a === 'h' ? `<span class="h">${b}</span>` : `<span>${a}</span><span class="v">${b}</span>`)).join('');
+    const parts = [
+      ['µop ritirate', '#2dc653', s.slotRet],
+      ['perse per salti sbagliati', '#ff2a2a', s.slotBad],
+      ['front-end (op cache, L1I, salti presi)', '#3a86ff', s.slotFe],
+      ['ROB pieno dietro la memoria', '#ff4d6d', s.slotMem],
+      ['core: ROB/scheduler pieni, dipendenze', '#ffa62b', s.slotCore],
+      ['stadio multiciclo (clock troppo veloce)', '#e76f51', s.slotMulti],
+      ['core in sonno / senza lavoro', '#7b2cbf', s.slotIdle],
+    ];
+    const tot = Math.max(1, s.slots);
+    $('stallBar').innerHTML = parts.map(([n, c, v]) => `<div title="${n}: ${pct(v, tot)}" style="width:${100 * v / tot}%;background:${c}"></div>`).join('');
+    $('stallLegend').innerHTML = parts.map(([n, c, v]) => `<span><i style="background:${c}"></i>${n} ${pct(v, tot)}</span>`).join('');
+    updateInfo();
+  }
+
   function updateStats() {
+    if (sim.cpu.engine === 'SimZ5') return updateStatsZ5();
     if (sim.cpu.engine === 'SimT1' || sim.cpu.engine === 'SimT2') return updateStatsT1();
     const s = sim.stats, f = sim.freq, cpu = sim.cpu;
     const ipc = s.cycles ? s.retired / s.cycles : 0;

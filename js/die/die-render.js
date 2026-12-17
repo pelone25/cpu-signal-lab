@@ -132,7 +132,12 @@
     }
 
     buildClock() {
-      const C = this.FP.clock, edges = [];
+      const edges = [];
+      for (const C of this.FP.clocks || [this.FP.clock]) this.buildClockTree(C, edges);
+      this.clockEdges = edges;
+      this.clockMax = Math.max(...edges.map((e) => e.d1));
+    }
+    buildClockTree(C, edges) {
       let d = 0;
       for (let i = 1; i < C.trunk.length; i++) {
         const a = C.trunk[i - 1], b = C.trunk[i], l = Math.hypot(b[0] - a[0], b[1] - a[1]);
@@ -149,11 +154,10 @@
         }
       };
       rec(C.root, 0, d);
-      this.clockEdges = edges;
-      this.clockMax = Math.max(...edges.map((e) => e.d1));
     }
 
     buildPads() {
+      if (this.FP.dies) { this.pads = []; this.padSize = 90; return; }
       const W = this.FP.w, H = this.FP.h, pads = [], P = 160, S = 90, off = 70;
       const groupOf = (side, pos) => {
         for (const g of this.FP.padGroups) if (g[0] === side && pos >= g[1] && pos <= g[2]) return g;
@@ -299,11 +303,23 @@
       ctx.fillRect(0, 0, this.W, this.H);
       this.setWorld(ctx);
       const [vx0, vy0, vx1, vy1] = this.worldRect();
-      // substrato del die e seal ring
-      ctx.fillStyle = '#0c0f15';
-      ctx.fillRect(0, 0, FP.w, FP.h);
-      ctx.strokeStyle = '#4a4e5a'; ctx.lineWidth = Math.max(12, 1.5 / s);
-      ctx.strokeRect(30, 30, FP.w - 60, FP.h - 60);
+      // substrato del die e seal ring (con i chiplet: substrato del package e un bordo per ogni die)
+      if (FP.dies) {
+        ctx.fillStyle = '#0a1510';
+        ctx.fillRect(0, 0, FP.w, FP.h);
+        ctx.strokeStyle = 'rgba(70,120,90,0.18)'; ctx.lineWidth = Math.max(20, 1 / s);
+        for (let y = 400; y < FP.h; y += 900) { ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(FP.w, y); ctx.stroke(); }
+        for (const d of FP.dies) {
+          ctx.fillStyle = '#0c0f15'; ctx.fillRect(d.x, d.y, d.w, d.h);
+          ctx.strokeStyle = '#4a4e5a'; ctx.lineWidth = Math.max(12, 1.5 / s);
+          ctx.strokeRect(d.x + 30, d.y + 30, d.w - 60, d.h - 60);
+        }
+      } else {
+        ctx.fillStyle = '#0c0f15';
+        ctx.fillRect(0, 0, FP.w, FP.h);
+        ctx.strokeStyle = '#4a4e5a'; ctx.lineWidth = Math.max(12, 1.5 / s);
+        ctx.strokeRect(30, 30, FP.w - 60, FP.h - 60);
+      }
       this.gates = []; this.gateBlk = []; this.arrays = []; this.cellLabels = [];
       this.detailFailed = false;
       // la geometria delle celle è disegnata in coordinate "virtuali" (180 nm) e scalata di k
@@ -587,10 +603,13 @@
     drawPowerGrid(ctx, sc, vr) {
       const a = sc < 1 ? 0.2 : Math.max(0.035, 0.2 - 0.04 * (sc - 1));
       const FP = this.FP, P = 200, w = 16;
-      ctx.fillStyle = `rgba(190,190,205,${a})`;
-      for (let y = 300; y < FP.h - 300; y += P) if (y + w > vr[1] && y < vr[3]) ctx.fillRect(300, y, FP.w - 600, w);
-      ctx.fillStyle = `rgba(160,160,180,${a * 0.8})`;
-      for (let x = 300; x < FP.w - 300; x += P) if (x + w > vr[0] && x < vr[2]) ctx.fillRect(x + P / 2, 300, w, FP.h - 600);
+      for (const d of FP.dies || [{ x: 0, y: 0, w: FP.w, h: FP.h }]) {
+        const x0 = d.x + 300, y0 = d.y + 300, x1 = d.x + d.w - 300, y1 = d.y + d.h - 300;
+        ctx.fillStyle = `rgba(190,190,205,${a})`;
+        for (let y = y0; y < y1; y += P) if (y + w > vr[1] && y < vr[3]) ctx.fillRect(x0, y, x1 - x0, w);
+        ctx.fillStyle = `rgba(160,160,180,${a * 0.8})`;
+        for (let x = x0; x < x1; x += P) if (x + w > vr[0] && x < vr[2]) ctx.fillRect(x + P / 2, y0, w, y1 - y0);
+      }
     }
 
     drawClockTree(ctx) {
@@ -842,6 +861,15 @@
           const [x0, y0] = this.toScreen(g.rect[0], g.rect[1]), [x1, y1] = this.toScreen(g.rect[0] + g.rect[2], g.rect[1] + g.rect[3]);
           const size = Math.max(11 * dpr, Math.min(20 * dpr, (x1 - x0) / (g.label.length * 0.6)));
           pill(g.label, (x0 + x1) / 2, (y0 + y1) / 2 + size * 0.35, size, aGrp, '#fff');
+        }
+      }
+      // nome di ogni die del package (chiplet), sopra il die
+      if (this.FP.dies) {
+        const aDie = 1 - smooth(f0 * 3, f0 * 6, sc);
+        if (aDie > 0.02) for (const d of this.FP.dies) {
+          const [x0, y0] = this.toScreen(d.x, d.y), [x1] = this.toScreen(d.x + d.w, d.y);
+          const size = Math.max(11 * dpr, Math.min(16 * dpr, (x1 - x0) / (d.label.length * 0.6)));
+          pill(d.label, (x0 + x1) / 2, y0 - 6 * dpr, size, aDie, '#ffd166', 'rgba(5,8,16,0.85)');
         }
       }
       // titoli delle sezioni

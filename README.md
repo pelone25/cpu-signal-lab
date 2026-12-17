@@ -134,8 +134,46 @@ Presi dall'RTL (`cpu.v` e moduli) e dalle *OpenSPARC T2 Core / SoC Microarchitec
 - Come per la T1, il programma è statistico e il motore riproduce tempi e conflitti della specifica ciclo per
   ciclo, senza simulare l'RTL porta per porta.
 
+## Passo 5 — AMD Ryzen 9 9950X3D2 (Zen 5, 2026)
+
+Il processore desktop più potente in vendita a dicembre 2026 (Zen 6 e Nova Lake sono attesi per il 2027).
+**Il progetto non è pubblico**: come i passi 1 e 3 è ricostruito da dati ufficiali AMD (specifiche del prodotto,
+presentazione Zen 5 a Hot Chips 2024, Software Optimization Guide della famiglia 1Ah) e da misure pubblicate.
+- non più un die ma un **package con 5 pezzi di silicio**: 2 CCD da 8 core (TSMC N4P), 2 die di cache 3D da
+  64 MB incollati **sotto** i CCD (nella vista die sono disegnati di lato) e un die di I/O (TSMC N6)
+- 16 core **fuori ordine** × 2 thread (SMT): fino a 8 µop per ciclo per core, ROB da 448 voci (diviso a metà
+  quando lavorano entrambi i thread), 6 ALU, 4 AGU, FPU a 512 bit (AVX-512) con 2 FADD + 2 FMA
+- L1 32 + 48 KB, L2 1 MB per core, **L3 96 MB per CCD** (32 sul CCD + 64 nella cache 3D): 192 MB in tutto
+- i CCD parlano col die di I/O con i link **GMI** del package (Infinity Fabric, 32 B/ciclo in lettura a ~2 GHz);
+  il die di I/O ha 2 canali DDR5-5600, PCIe 5.0 (scheda video x16, SSD x4) e una piccola GPU RDNA 2
+- 4.3 GHz base, 5.6 GHz boost, TDP 200 W
+
+Il motore simula ogni core ciclo per ciclo: dispatch condiviso fra i due thread, scheduler, porte di esecuzione
+prenotate su un calendario (il più vecchio parte per primo), dipendenze fra µop, ritiro in ordine, salti sbagliati
+scoperti in esecuzione, load nella gerarchia L1 → L2 → L3/cache 3D → DRAM con 24 miss in corso per core, prefetcher,
+banda dei link GMI e dei canali DDR5 su calendari. Gli slot di dispatch sono divisi come nell'analisi "top-down":
+µop utili, salti sbagliati, front-end, memoria, core, vuoti.
+
+### Cosa si vede
+- **Benchmark**: ~7 µop per ciclo per core su 8, ~260 W a 5.6 GHz (PPT reale 270 W), ~93 °C
+- **Elaborazione immagini**: limitata dalla **banda della DDR5** (~77 GB/s su 89.6 teorici); il secondo thread SMT non aiuta
+- **Gaming**: 8 thread sul CCD 0, il CCD 1 dorme; con la cache 3D la L3 trova ~77% dei dati contro ~62% con 32 MB
+- **IDLE**: i core sono in sonno (C-state); i ~33 W sono quasi tutti del die di I/O
+- percorso critico: lo scheduler (~174 ps) → **~5.7 GHz**, appena sopra i 5.6 GHz di boost reali
+
+### Ricostruito
+- Microarchitettura e latenze da dati pubblici (L1D 4, L2 14, L3 ~50 cicli, RAM ~79 ns); il percorso sbagliato
+  dopo un salto non è simulato (i suoi slot contano come persi).
+- Posizione dei die e delle unità dalle foto pubblicate; celle e transistor procedurali, scalati a 4 nm
+  (i transistor sono disegnati planari, quelli veri sono FinFET).
+- Il programma è statistico, come negli altri passi.
+
 ## Verifica
-`tests/index.html` esegue 105 controlli (33 per il P6, 23 per la T1, 21 per la NetBurst, 28 per la T2). Per la T2:
+`tests/index.html` esegue 130 controlli (33 per il P6, 23 per la T1, 21 per la NetBurst, 28 per la T2, 25 per lo Zen 5).
+Per lo Zen 5: al più 8 µop inviate e ritirate per core per ciclo, porte mai oltre capacità, ROB e miss buffer entro i
+limiti, latenze L1D/L2/L3/RAM, penalità dei salti sbagliati, frequenza massima ~5.7 GHz con stadi in più sui fili
+lunghi, niente guadagno oltre il limite fisico, SMT utile solo quando il core aspetta, CCD 1 a riposo nel gioco,
+effetto della cache 3D, banda DDR5 satura nelle immagini, potenza (~260 W a pieno carico, ~33 W in IDLE). Per la T2:
 al più 2 istruzioni per core per ciclo, mai due load/store o due operazioni FGU nello stesso core e ciclo, latenze
 della specifica (L2 26/24 cicli, salto preso 4, FGU 6, MULX 5, FDIV 33), larghezze dei bus e blocchi dall'RTL,
 frequenza massima ~1.47 GHz, nessun segnale più veloce del filo, confronto con la T1 (quasi il doppio nel
@@ -156,7 +194,7 @@ potenza plausibile, determinismo.
 ## Struttura
 ```
 index.html, css/          interfaccia
-js/sim*.js                motori ciclo per ciclo (P6, T1, NetBurst, T2)
+js/sim*.js                motori ciclo per ciclo (P6, T1, NetBurst, T2, Zen 5)
 js/timing.js              tempo fisico dei segnali sui fili
 js/cpus/                  parametri di ogni CPU
 js/workloads.js           carichi di lavoro
@@ -170,10 +208,9 @@ tests/                    test nel browser
 2. ✅ 2005 · UltraSPARC T1 (OpenSPARC T1): 8 core × 4 thread, crossbar, progetto originale pubblico
 3. ✅ ~2004 · x86 a pipeline lunghissima (classe NetBurst): 31 stadi, trace cache, ALU a doppia frequenza
 4. ✅ 2007 · UltraSPARC T2 (OpenSPARC T2): 8 core × 8 thread, FGU per core, RAM/rete/PCIe sul chip, progetto originale pubblico
-5. ~2004 · x86 a 64 bit con controller RAM integrato
-6. ~2006 · dual-core con L2 condivisa
-7. ~2011 · quad-core + GPU integrata, ring bus
-8. ~2023 · core ibridi P/E, chiplet
+5. ✅ 2026 · AMD Ryzen 9 9950X3D2 (Zen 5): 16 core fuori ordine × 2 thread, chiplet, cache 3D, ricostruito da dati pubblici
+6. ~2004 · x86 a 64 bit con controller RAM integrato
+7. ~2021 · XuanTie C910: core RISC-V fuori ordine, progetto originale pubblico
 
 Altri progetti con RTL originale pubblico, candidati per passi futuri: IBM A2I (2011, solo core),
 T-Head XuanTie C910 (2021-2023, core fuori ordine RISC-V).
