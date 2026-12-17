@@ -68,7 +68,7 @@
       this.freq = opts.freqGHz ?? cpu.nominalGHz;
       this.visual = opts.visual !== false;
       this.fp = opts.floorplan || (global.DIE_FLOORPLANS && global.DIE_FLOORPLANS[cpu.id]) || null;
-      this.w = deriveT1(workload, cpu);
+      this.w = this.derive(workload, cpu);
       this.computeTiming();
       this.reset();
     }
@@ -88,7 +88,8 @@
       return this.kc[key] || (this.kc[key] = this.kOf(global.SignalTiming.unitStageNs(this.cpu, unit)));
     }
     setFreq(f) { this.freq = f; this.computeTiming(); }
-    setWorkload(w) { this.w = deriveT1(w, this.cpu); this.reset(); }
+    derive(w, cpu) { return deriveT1(w, cpu); }
+    setWorkload(w) { this.w = this.derive(w, this.cpu); this.reset(); }
     get halted() { return false; }
 
     reset() {
@@ -520,5 +521,7 @@
   }
 
   SimT1.DESTS = DESTS;
+  SimT1.MNEM = MNEM;
+  SimT1.makeRng = makeRng;
   global.SimT1 = SimT1;
 })(typeof window !== 'undefined' ? window : globalThis);

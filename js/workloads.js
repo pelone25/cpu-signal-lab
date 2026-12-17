@@ -11,6 +11,7 @@
  *  - haltNs: durata di ogni HLT (nella realtà ~1 ms; qui compresso a centinaia di ns)
  *  - stream: quanto il programma legge la memoria in sequenza (0-1): misura cosa può fare un prefetcher
  *  - nb: descrizione specifica per la CPU a pipeline lunga (passo 3)
+ *  - t2: come sopra per l'UltraSPARC T2 (passo 4, 64 thread); netPerUs = pacchetti di rete in arrivo
  *  - t1: come gira lo stesso programma su una CPU multithread (UltraSPARC T1, passo 2):
  *        threads = quanti dei 32 thread hardware hanno lavoro; desc = spiegazione specifica
  */
@@ -24,6 +25,7 @@ window.WORKLOADS = {
     depProb: 0.5, depDist: 4, agpFrac: 0, dmaPerUs: 0.05, haltNs: 400,
 
     t1: { threads: 32, haltNs: 2500, desc: 'Sistema inattivo: i 32 thread eseguono il loop di idle dell\'hypervisor e si fermano finché l\'I/O bridge non manda un interrupt. Il core resta acceso ma quasi tutti gli slot sono vuoti.' },
+    t2: { threads: 64, haltNs: 2500, dmaPerUs: 0.05, desc: 'Sistema inattivo: i 64 thread eseguono il loop di idle dell\'hypervisor e si fermano finché la NCU non manda un interrupt. Gli slot di emissione restano quasi tutti vuoti, ma a 65 nm il chip consuma comunque una ventina di watt di leakage.' },
     stream: 0.0,
     nb: { desc: 'Sistema inattivo: il core esegue HLT e si spegne a ogni interrupt del timer. A 90 nm però la corrente di leakage scorre anche a clock fermo: il chip consuma decine di watt senza fare niente.' },
   },
@@ -36,6 +38,7 @@ window.WORKLOADS = {
     depProb: 0.55, depDist: 5, agpFrac: 0, dmaPerUs: 0.3, haltNs: 0,
 
     t1: { threads: 32, desc: 'Server web/database: 32 richieste servite in parallelo, una per thread hardware. È il carico per cui il T1 è stato progettato: mentre un thread aspetta la memoria, gli altri tre del core lavorano.' },
+    t2: { threads: 64, netPerUs: 0.6, desc: 'Server web/database: 64 richieste in parallelo, una per thread hardware. Le richieste arrivano dalle due porte Ethernet 10 Gb integrate (NIU) e i pacchetti vanno in L2 via DMA. Mentre un thread aspetta la memoria, gli altri 3 del suo gruppo lavorano.' },
     stream: 0.1,
     nb: { desc: 'Codice intero con tanti salti difficili: è il caso peggiore per una pipeline di 31 stadi. Ogni salto sbagliato butta via ~30 cicli di lavoro, e le load che mancano la L1 fanno ripartire a vuoto le µop dipendenti (replay).' },
   },
@@ -48,6 +51,7 @@ window.WORKLOADS = {
     depProb: 0.35, depDist: 6, agpFrac: 0, dmaPerUs: 1.0, haltNs: 0,
 
     t1: { threads: 32, desc: 'L\'immagine viene divisa in 32 strisce, una per thread. Il T1 non ha un\'unità SIMD: i filtri diventano istruzioni intere. I dati arrivano in streaming dai 4 canali DDR2.' },
+    t2: { threads: 64, desc: 'L\'immagine viene divisa in 64 strisce. I filtri usano le istruzioni VIS nella FGU del core (6 cicli, una per ciclo). I dati arrivano in streaming dagli 8 canali FB-DIMM: è il carico che misura la banda di memoria.' },
     stream: 0.9,
     nb: { desc: "Filtri con SSE2/SSE3 su 128 bit: codice prevedibile, che la pipeline lunga digerisce bene. Il prefetcher hardware della L2 riconosce la lettura in sequenza dell'immagine e porta i dati prima che servano." },
   },
@@ -60,6 +64,7 @@ window.WORKLOADS = {
     depProb: 0.7, depDist: 3, agpFrac: 0, dmaPerUs: 0, haltNs: 0,
 
     t1: { threads: 32, desc: 'Calcolo in virgola mobile su 32 thread: tutti devono passare dall\'UNICA FPU del chip, attraverso il crossbar. È il punto debole noto del T1: la FPU diventa il collo di bottiglia.' },
+    t2: { threads: 64, desc: 'Calcolo in virgola mobile su 64 thread. A differenza del T1 ogni core ha la sua FGU (6 cicli, una operazione per ciclo): il collo di bottiglia del passo 2 è sparito, resta il conflitto quando entrambi i gruppi di thread vogliono la FGU nello stesso ciclo.' },
     stream: 0.6,
     nb: { desc: 'Calcolo in virgola mobile x87: catene di FADD (6 cicli) e FMUL (8 cicli) dipendenti. Le latenze sono più lunghe in cicli che nel passo 1, ma ogni ciclo dura un terzo: il prefetcher aiuta sulle matrici lette in ordine.' },
   },
@@ -72,6 +77,7 @@ window.WORKLOADS = {
     depProb: 0.5, depDist: 4, agpFrac: 0.30, dmaPerUs: 0.5, haltNs: 0,
 
     t1: { threads: 2, pioFrac: 0.3, desc: 'Un gioco del 2005 usa 1-2 thread: 30 dei 32 thread hardware restano senza lavoro e ogni istruzione paga la pipeline semplice senza predizione dei salti. I comandi grafici escono via J-Bus verso una scheda video.' },
+    t2: { threads: 2, pioFrac: 0.3, desc: 'Un gioco usa 1-2 thread: 62 dei 64 thread hardware restano senza lavoro. Ogni thread non va più veloce che sul T1 (pipeline in ordine, nessuna predizione dei salti): il T2 è fatto per il throughput, non per il singolo thread. I comandi grafici escono via PCI-Express.' },
     stream: 0.2,
     nb: { desc: 'Un gioco del 2004: logica e fisica sulla CPU, comandi di disegno scritti verso la scheda video su PCI Express x16. Molti salti e accessi sparsi: la pipeline lunga paga spesso, la GPU raramente è il limite.' },
   },
@@ -84,6 +90,7 @@ window.WORKLOADS = {
     depProb: 0.3, depDist: 8, agpFrac: 0, dmaPerUs: 0, haltNs: 0,
 
     t1: { threads: 32, desc: 'Benchmark di throughput: 32 copie di un programma che sta tutto in L1. Ogni core emette quasi un\'istruzione per ciclo alternando i suoi 4 thread.' },
+    t2: { threads: 64, desc: 'Benchmark di throughput: 64 copie di un programma che sta tutto in L1. Ogni core emette fino a 2 istruzioni per ciclo, una per gruppo di thread; quando entrambi i gruppi vogliono la LSU uno dei due aspetta.' },
     stream: 0.0,
     nb: { desc: 'Benchmark sintetico che sta tutto in trace cache e L1: le due ALU veloci a doppia frequenza lavorano quasi senza sosta. È il caso per cui la pipeline lunga era stata progettata.' },
   },

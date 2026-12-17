@@ -2,14 +2,14 @@
 (function () {
   'use strict';
 
-  const FREQS = [0.1, 0.2, 0.3, 0.5, 0.733, 1, 1.13, 1.2, 1.5, 2, 2.8, 3, 3.4, 3.8, 4, 5, 6, 7, 8, 9, 10];   // GHz
+  const FREQS = [0.1, 0.2, 0.3, 0.5, 0.733, 1, 1.13, 1.2, 1.4, 1.5, 2, 2.8, 3, 3.4, 3.8, 4, 5, 6, 7, 8, 9, 10];   // GHz
   // ns simulati per secondo reale (0.01 = 10 picosecondi al secondo: si vede il segnale correre sul filo)
   const SLOWMO = [0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1, 2, 5, 10, 20, 50, 100, 200];
   const FUTURE = [
-    'Passo 4 · ~2004 · x86 a 64 bit con controller RAM integrato',
-    'Passo 5 · ~2006 · dual-core con L2 condivisa',
-    'Passo 6 · ~2011 · quad-core + GPU integrata, ring bus',
-    'Passo 7 · ~2023 · core ibridi P/E, chiplet',
+    'Passo 5 · ~2004 · x86 a 64 bit con controller RAM integrato',
+    'Passo 6 · ~2006 · dual-core con L2 condivisa',
+    'Passo 7 · ~2011 · quad-core + GPU integrata, ring bus',
+    'Passo 8 · ~2023 · core ibridi P/E, chiplet',
   ];
 
   const $ = (id) => document.getElementById(id);
@@ -241,31 +241,50 @@
   const pct = (a, b) => (b ? (100 * a / b).toFixed(1) + '%' : '—');
   function updateStatsT1() {
     const s = sim.stats, f = sim.freq, cpu = sim.cpu, pw = R.ui.pw || sim.power();
+    const t2 = cpu.engine === 'SimT2', perCore = t2 ? 2 : 1, nThr = cpu.cores * cpu.threadsPerCore;
     const ipc = s.cycles ? s.retired / s.cycles : 0, cyc = Math.max(1, s.cycles);
     const nAct = sim.threads.filter((t) => t.st !== 'off').length;
     const rows = [
       ['h', 'Prestazioni (tutto il chip)'],
       ['Cicli simulati', s.cycles.toLocaleString('it-IT') + ` (${(s.cycles / f).toFixed(1)} ns)`],
-      ['Istruzioni per ciclo', ipc.toFixed(2) + ` / max ${cpu.cores}`],
-      ['Per core', (ipc / cpu.cores).toFixed(2) + ' / max 1'],
+      ['Istruzioni per ciclo', ipc.toFixed(2) + ` / max ${cpu.cores * perCore}`],
+      ['Per core', (ipc / cpu.cores).toFixed(2) + ` / max ${perCore}`],
       ['Velocità equivalente', (ipc * f * 1000).toFixed(0) + ' MIPS'],
-      ['Thread con lavoro', `${nAct} / ${cpu.cores * cpu.threadsPerCore}`],
+      ['Thread con lavoro', `${nAct} / ${nThr}`],
       ['Istruzioni annullate (rollback)', pct(s.rolled, s.issued)],
       ['Trasferimenti multiciclo', pct(s.multiHops, s.hops)],
-      ['h', 'Memoria'],
+    ];
+    if (t2) rows.push(['h', 'Due gruppi di thread per core'],
+      ['Cicli con 2 istruzioni nello stesso core', pct(s.dual, cyc * cpu.cores)],
+      ['Conflitti LSU / FGU fra i gruppi', `${s.lsuConf.toLocaleString('it-IT')} / ${s.fguConf.toLocaleString('it-IT')}`],
+      ['Salti presi (4 cicli persi dal thread)', s.taken.toLocaleString('it-IT')]);
+    rows.push(['h', 'Memoria'],
       ['Hit L1 istruzioni', pct(s.l1iAcc - s.l1iMiss, s.l1iAcc)],
       ['Hit L1 dati (8 KB)', pct(s.l1dHit, s.l1dAcc)],
-      ['Hit L2 (3 MB condivisa)', pct(s.l2Hit, s.l2Acc)],
+      [t2 ? 'Hit L2 (4 MB, 8 banchi)' : 'Hit L2 (3 MB condivisa)', pct(s.l2Hit, s.l2Acc)],
       ['Miss L1D: attesa media', s.missLat[1] ? `${(s.missLat[0] / s.missLat[1]).toFixed(0)} cicli = ${(s.missLat[0] / s.missLat[1] / f).toFixed(0)} ns` : '—'],
-      ['h', 'Crossbar e FPU'],
+      ['h', t2 ? 'Crossbar e FGU' : 'Crossbar e FPU'],
       ['Pacchetti PCX / CPX per ciclo', `${(s.pcxPk / cyc).toFixed(2)} / ${(s.cpxPk / cyc).toFixed(2)}`],
-      ['Attesa media in arbitraggio', s.pcxPk ? (s.pcxWait / s.pcxPk).toFixed(2) + ' cicli' : '—'],
-      ['FPU: operazioni', `${s.fpOps.toLocaleString('it-IT')} · ritorno ${s.fpLat[1] ? (s.fpLat[0] / s.fpLat[1]).toFixed(0) : '—'} cicli`],
-      ['FPU divisore occupato', pct(Math.min(cyc, s.fpuBusyBy.fpdiv), cyc)],
-      ['h', 'Energia (a regime)'], ['Tensione richiesta', pw.V.toFixed(2) + ' V'], ['Potenza', pw.P > 9999 ? '> 9999 W' : pw.P.toFixed(1) + ' W'], ['Temperatura', pw.T > 9999 ? '> 9999 °C' : pw.T.toFixed(0) + ' °C'],
-    ];
+      ['Attesa media in arbitraggio', s.pcxPk ? (s.pcxWait / s.pcxPk).toFixed(2) + ' cicli' : '—']);
+    if (t2) rows.push(['Operazioni FGU (8 unità)', `${s.fguOps.toLocaleString('it-IT')} · ${(s.fguOps / cyc).toFixed(2)} per ciclo`],
+      ['Divisori (FPD) occupati', pct(Math.min(cyc * cpu.cores, s.fpdBusy), cyc * cpu.cores)],
+      ['h', 'I/O sul chip'],
+      ['Pacchetti di rete (DMA in L2)', s.net.toLocaleString('it-IT')],
+      ['DMA PCI-Express / comandi PIO', `${s.pcie.toLocaleString('it-IT')} / ${s.pio.toLocaleString('it-IT')}`]);
+    else rows.push(['FPU: operazioni', `${s.fpOps.toLocaleString('it-IT')} · ritorno ${s.fpLat[1] ? (s.fpLat[0] / s.fpLat[1]).toFixed(0) : '—'} cicli`],
+      ['FPU divisore occupato', pct(Math.min(cyc, s.fpuBusyBy.fpdiv), cyc)]);
+    rows.push(['h', 'Energia (a regime)'], ['Tensione richiesta', pw.V.toFixed(2) + ' V'], ['Potenza', pw.P > 9999 ? '> 9999 W' : pw.P.toFixed(1) + ' W'], ['Temperatura', pw.T > 9999 ? '> 9999 °C' : pw.T.toFixed(0) + ' °C']);
     $('stats').innerHTML = rows.map(([a, b]) => (a === 'h' ? `<span class="h">${b}</span>` : `<span>${a}</span><span class="v">${b}</span>`)).join('');
-    const parts = [
+    const parts = t2 ? [
+      ['istruzione emessa', '#2dc653', s.slotIssue - s.rolled],
+      ['emessa ma annullata (rollback)', '#ffd166', Math.min(s.rolled, s.slotIssue)],
+      ['conflitto fra i gruppi (LSU/FGU/MUL)', '#ffa62b', s.slotHazard],
+      ['stadio multiciclo (clock troppo veloce)', '#e76f51', s.slotMulti],
+      ['tutti i thread del gruppo aspettano la memoria', '#ff4d6d', s.slotMem],
+      ['aspettano la FGU / il divisore', '#f15bb5', s.slotFgu],
+      ['salti presi', '#3a86ff', s.slotOther],
+      ['nessun thread con lavoro', '#7b2cbf', s.slotIdle],
+    ] : [
       ['istruzione emessa', '#2dc653', s.slotIssue - s.rolled],
       ['emessa ma annullata (rollback)', '#ffd166', Math.min(s.rolled, s.slotIssue)],
       ['stadio multiciclo (clock troppo veloce)', '#ffa62b', s.slotMulti],
@@ -281,7 +300,7 @@
   }
 
   function updateStats() {
-    if (sim.cpu.engine === 'SimT1') return updateStatsT1();
+    if (sim.cpu.engine === 'SimT1' || sim.cpu.engine === 'SimT2') return updateStatsT1();
     const s = sim.stats, f = sim.freq, cpu = sim.cpu;
     const ipc = s.cycles ? s.retired / s.cycles : 0;
     const ram = s.loadLat.RAM;
@@ -339,7 +358,8 @@
     const b = V.by[h.id];
     if (!b) return;
     const pre = sim.cpu.infoPrefix || '';
-    const info = BLOCK_INFO[b.info] || (b.unit && BLOCK_INFO['T1_' + b.unit]) || (pre && BLOCK_INFO[pre + h.id]) || BLOCK_INFO[h.id] || BLOCK_INFO[h.id.replace(/\d+$/, '')] || '';
+    const up = sim.cpu.unitPrefix || 'T1_';
+    const info = BLOCK_INFO[b.info] || (b.unit && (BLOCK_INFO[up + b.unit] || BLOCK_INFO['T1_' + b.unit])) || (pre && (BLOCK_INFO[pre + h.id] || BLOCK_INFO[pre + h.id.replace(/\d+$/, '')])) || BLOCK_INFO[h.id] || BLOCK_INFO[h.id.replace(/\d+$/, '')] || '';
     let html = `<b style="color:#fff">${b.label}</b><br>${info}`;
     const reg = state.view === 'die' && V.hover && V.hover.id === h.id ? V.hover.region : null;
     if (reg) html += `<br><br><b style="color:#cfe">${reg.label}</b><br>${DieRenderer.KIND_INFO[reg.kind] || ''}`;

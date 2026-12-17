@@ -100,8 +100,47 @@ Il controller RAM integrato, previsto all'inizio per questo passo, nel 2004 era 
 I parametri vengono dai manuali di ottimizzazione e dalle presentazioni pubbliche dell'epoca; la planimetria
 è ricostruita dalle foto del die e le celle sono procedurali, come nel passo 1.
 
+## Passo 4 — UltraSPARC T2 / OpenSPARC T2 (2007)
+
+Il seguito della T1, anche questo con **il progetto originale pubblico** (RTL Verilog OpenSPARC T2, GPL v2).
+8 core × 8 thread (64 thread), 65 nm, 503 M transistor, 342 mm², 1.2–1.4 GHz, 84 W. Le novità rispetto alla T1:
+- ogni core divide gli 8 thread in **2 gruppi da 4** e sceglie un thread per gruppo a ogni ciclo (stadio Pick):
+  fino a **2 istruzioni per ciclo per core**, con 2 unità intere
+- **una FGU per core** (nella T1 c'era una sola FPU per tutto il chip): virgola mobile, VIS e moltiplicazioni
+  in 6 cicli, una per ciclo
+- pipeline a 8 stadi (F C P D E M B W); salti previsti non presi, un salto preso costa 4 cicli al suo thread
+- L2 da 4 MB in **8 banchi**; **4 controller di memoria sul chip** con 8 canali FB-DIMM
+- **rete 2 × 10 Gb Ethernet e PCI-Express x8 sul chip**, che scrivono in L2 via DMA
+
+### Dal progetto originale
+Presi dall'RTL (`cpu.v` e moduli) e dalle *OpenSPARC T2 Core / SoC Microarchitecture Specification*:
+- l'elenco dei blocchi (`spc0-7`, `ccx`, `l2t/l2d/l2b0-7`, `mcu0-3`, `fsr_left/right/bottom`, `ncu`, `sii`, `sio`,
+  `niu` con `mac/rdp/rtx/tds`, `esr`, `dmu`, `peu`, `psr`, `ccu`, `tcu`, `efu`, `rst`, `mio`, `db0/db1`)
+- i lati dei blocchi dichiarati nell'RTL (`PINDEF:TOP/BOT`: core e banchi 0, 1, 4, 5 in alto, 2, 3, 6, 7 in basso;
+  `fsr_left` serve MCU 0-1, `fsr_right` MCU 2 e un canale di MCU 3, `fsr_bottom` l'altro)
+- i **nomi e le larghezze dei bus**: `spc*_pcx_data_pa[129:0]`, `cpx_spc*_data_cx2[145:0]`, `l2d_l2t_decc_c6[155:0]`,
+  `mcu_l2b_data_r3[127:0]` + ECC, `l2b_mcu_wr_data_r5[63:0]`, `mcu_fsr_data[119:0]` e `fsr_mcu_data[167:0]`
+  (linee FB-DIMM), `sii_l2t_req[31:0]`, `niu_sii_data[127:0]`, `dmu_sii_data[127:0]`, `ncu_dmu_pio_data[63:0]`
+- la microarchitettura: Pick "meno recente" per gruppo, conflitti fra i gruppi su LSU e FGU risolti in Decode
+  (bit load-favor), blocco del moltiplicatore, hit dei load speculato con miss scoperto in B e annullamento,
+  store buffer 8 per thread, crossbar con 9 destinazioni e 2 cicli di trasmissione (PX1 PX2, CX1 CX2),
+  miss buffer 32 per banco
+- le latenze: miss L1D a vuoto 26 cicli, miss L1I 24, FGU 6, MULX 5, FDIV 33, divisione intera 12-41,
+  lettura FB-DIMM 92,75 ns
+
+### Ricostruito
+- Le coordinate dei blocchi: non esiste un GDS pubblico; la planimetria segue la foto del die e i lati dell'RTL.
+- Il contenuto delle celle: geometria procedurale scalata a 65 nm.
+- Come per la T1, il programma è statistico e il motore riproduce tempi e conflitti della specifica ciclo per
+  ciclo, senza simulare l'RTL porta per porta.
+
 ## Verifica
-`tests/index.html` esegue 77 controlli (33 per il P6, 23 per la T1, 21 per la NetBurst). Per la NetBurst:
+`tests/index.html` esegue 105 controlli (33 per il P6, 23 per la T1, 21 per la NetBurst, 28 per la T2). Per la T2:
+al più 2 istruzioni per core per ciclo, mai due load/store o due operazioni FGU nello stesso core e ciclo, latenze
+della specifica (L2 26/24 cicli, salto preso 4, FGU 6, MULX 5, FDIV 33), larghezze dei bus e blocchi dall'RTL,
+frequenza massima ~1.47 GHz, nessun segnale più veloce del filo, confronto con la T1 (quasi il doppio nel
+benchmark, collo di bottiglia della FPU sparito nel calcolo numerico, singolo thread non più veloce), DMA di rete,
+potenza (~84 W dichiarati da Sun). Per la NetBurst:
 profondità della pipeline (31), costo di un salto sbagliato (~29 cicli contro ~15 del passo 1), trace cache,
 replay, doppia frequenza delle ALU e suo limite fisico, stadi Drive, frequenza massima ~3.9 GHz, nessun
 segnale più veloce del filo, RAM costante in ns, effetto del prefetcher, potenza (~95 W a 3.4 GHz, ~115 W a 3.8). Per la T1: invarianti (store buffer,
@@ -117,7 +156,7 @@ potenza plausibile, determinismo.
 ## Struttura
 ```
 index.html, css/          interfaccia
-js/sim*.js                motori ciclo per ciclo (P6, T1, NetBurst)
+js/sim*.js                motori ciclo per ciclo (P6, T1, NetBurst, T2)
 js/timing.js              tempo fisico dei segnali sui fili
 js/cpus/                  parametri di ogni CPU
 js/workloads.js           carichi di lavoro
@@ -130,7 +169,11 @@ tests/                    test nel browser
 1. ✅ ~1999 · classe P6, 1 core, L2 on-die
 2. ✅ 2005 · UltraSPARC T1 (OpenSPARC T1): 8 core × 4 thread, crossbar, progetto originale pubblico
 3. ✅ ~2004 · x86 a pipeline lunghissima (classe NetBurst): 31 stadi, trace cache, ALU a doppia frequenza
-4. ~2004 · x86 a 64 bit con controller RAM integrato
-5. ~2006 · dual-core con L2 condivisa
-6. ~2011 · quad-core + GPU integrata, ring bus
-7. ~2023 · core ibridi P/E, chiplet
+4. ✅ 2007 · UltraSPARC T2 (OpenSPARC T2): 8 core × 8 thread, FGU per core, RAM/rete/PCIe sul chip, progetto originale pubblico
+5. ~2004 · x86 a 64 bit con controller RAM integrato
+6. ~2006 · dual-core con L2 condivisa
+7. ~2011 · quad-core + GPU integrata, ring bus
+8. ~2023 · core ibridi P/E, chiplet
+
+Altri progetti con RTL originale pubblico, candidati per passi futuri: IBM A2I (2011, solo core),
+T-Head XuanTie C910 (2021-2023, core fuori ordine RISC-V).

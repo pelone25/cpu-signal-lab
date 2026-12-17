@@ -645,7 +645,7 @@
 
     drawTooltip(ctx, b) {
       const BI = global.BLOCK_INFO || {}, pre = this.L.infoPrefix;
-      const txt = BI[b.info] || (pre && BI[pre + b.id]) || BI[b.id];
+      const txt = BI[b.info] || (pre && (BI[pre + b.id] || BI[pre + b.id.replace(/\d+$/, '')])) || BI[b.id];
       if (!txt) return;
       const maxW = 300, lines = wrap(ctx, txt, maxW, '11px system-ui');
       const w = maxW + 16, h = lines.length * 15 + 30;
